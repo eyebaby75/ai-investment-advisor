@@ -74,7 +74,6 @@ class TestComputeDilution:
         snapshot = burning_biotech.model_copy(
             update={
                 "offerings": (offering(date(2024, 5, 1)), offering(date(2024, 11, 1), 11.0, 121.0)),
-                "fetched_at": "2025-01-15T00:00:00Z",
             }
         )
         metrics = compute_dilution(snapshot, runway_months=8.0)
