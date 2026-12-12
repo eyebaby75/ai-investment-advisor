@@ -44,3 +44,4 @@ class EngineConfig(FrozenModel):
     breakout_hold_days: Annotated[int, Field(ge=1)] = 5
     trend_flat_tolerance: Fraction = 0.01  # 마진 추세 보합 판정 허용폭 (1%p)
     default_tax_rate: Fraction = 0.21
+    consensus_gap_warning: Fraction = 0.50  # 엔진 EPS가 컨센서스와 이만큼 벌어지면 경고

@@ -172,3 +172,38 @@ class TestBuildSnapshot:
         provider = FakeProvider(info={"sector": "Technology", "financialCurrency": "KRW"})
         snapshot = build_snapshot("005930.KS", provider, now=datetime(2025, 1, 1, tzinfo=UTC))
         assert snapshot.currency == "KRW"
+
+
+class TestKoreanShareClasses:
+    """삼성전자: 평균 주식수가 없고, 대차대조표 보통주 수가 우선주를 넣었다 뺐다 한다."""
+
+    def _frames(self, ordinary: list[float], preferred: float) -> tuple[pd.DataFrame, ...]:
+        income = INCOME.drop(index=["Basic Average Shares", "Diluted Average Shares"])
+        balance = BALANCE.copy()
+        balance.loc["Ordinary Shares Number"] = ordinary
+        balance.loc["Preferred Shares Number"] = [preferred, preferred]
+        return income, balance, CASHFLOW
+
+    def test_preferred_shares_mixed_in_are_removed(self) -> None:
+        # Arrange: 2024는 우선주 823 포함(6630), 2023은 보통주만(5970)
+        income, balance, cashflow = self._frames([6630.0, 5970.0], 823.0)
+
+        # Act
+        periods, gaps = frames_to_periods(income, balance, cashflow, "annual")
+
+        # Assert
+        assert [p.shares_diluted for p in periods] == [5970.0, 5807.0]
+        assert any("우선주" in g for g in gaps)
+
+    def test_consistent_series_is_untouched(self) -> None:
+        income, balance, cashflow = self._frames([5940.0, 5970.0], 823.0)
+        periods, gaps = frames_to_periods(income, balance, cashflow, "annual")
+        assert [p.shares_diluted for p in periods] == [5970.0, 5940.0]
+        assert gaps == ()
+
+    def test_no_preferred_row_is_untouched(self) -> None:
+        income = INCOME.drop(index=["Basic Average Shares", "Diluted Average Shares"])
+        balance = BALANCE.copy()
+        balance.loc["Ordinary Shares Number"] = [6630.0, 5970.0]
+        periods, _ = frames_to_periods(income, balance, CASHFLOW, "annual")
+        assert [p.shares_diluted for p in periods] == [5970.0, 6630.0]

@@ -122,6 +122,8 @@ def turnaround_stage(periods: Sequence[PeriodFinancials]) -> TurnaroundStage:
     """매출 회복 → GP 마진 → 영업적자 축소 → CFO → FCF → 흑자 전환 중 연속 충족 단계."""
     if len(periods) < 2:
         return TurnaroundStage(stage=0, steps=())
+    if not any(p.operating_income < 0 or p.net_income < 0 for p in periods[-3:]):
+        return TurnaroundStage(stage=0, steps=(), applicable=False)
     checks = _turnaround_checks(periods[-2], periods[-1])
     stage = 0
     for _, ok in checks:

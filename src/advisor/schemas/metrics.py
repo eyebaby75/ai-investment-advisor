@@ -57,6 +57,10 @@ class EarningsEstimate(FrozenModel):
     base_growth: float
     consensus_eps: MaybeFloat
     consensus_revenue: MaybeFloat
+    base_period: Literal["annual", "ttm"] = "annual"  # 추정 출발점: 마지막 연간 또는 최근 4개 분기
+    base_period_end: date | None = None
+    consensus_gap_pct: MaybeFloat = None  # 기본 시나리오 EPS ÷ 컨센서스 − 1
+    warnings: tuple[str, ...] = ()
 
 
 class DilutionMetrics(FrozenModel):
@@ -85,6 +89,7 @@ class PeakOutCheck(FrozenModel):
 class TurnaroundStage(FrozenModel):
     stage: int  # 0~6, 연속 충족한 단계 수
     steps: tuple[CheckItem, ...]
+    applicable: bool = True  # 최근 3기간에 영업·순손실이 없으면 턴어라운드 대상이 아니다
 
 
 CompanyType = Literal["profitable_growth", "unprofitable_growth", "financial", "industrial"]

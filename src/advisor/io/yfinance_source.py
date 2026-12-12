@@ -48,6 +48,10 @@ FIELDS: dict[str, tuple[str, ...]] = {
 REQUIRED = ("revenue", "net_income", "cfo", "shares_diluted")
 NULLABLE = ("inventory", "ppe_net", "ebitda", "sbc")
 SILENT_ZERO = ("buyback",)  # 없으면 자사주 매입이 없었던 것으로 본다
+PREFERRED = ("Preferred Shares Number",)
+SHARE_FIELDS = ("shares_basic", "shares_diluted")
+# 최저치보다 우선주 수의 절반 이상 많으면 우선주가 섞인 기간으로 본다
+MIXED_CLASS_RATIO = 0.5
 
 
 class MarketDataProvider(Protocol):
@@ -104,13 +108,38 @@ def frames_to_periods(
     """yfinance 재무제표(최신 열 먼저)를 오래된 순 기간 목록으로 바꾼다."""
     gaps: list[str] = []
     periods = []
+    preferred = 0.0
     frames = (income, balance, cashflow)
     for column in sorted(income.columns):
         values = {name: _lookup(frames, labels, column) for name, labels in FIELDS.items()}
+        preferred = max(preferred, _value(balance, PREFERRED, column) or 0.0)
         period = _period(values, column, kind, gaps)
         if period is not None:
             periods.append(period)
-    return tuple(periods), tuple(gaps)
+    normalized, share_gaps = normalize_share_classes(tuple(periods), preferred)
+    return normalized, tuple(gaps) + share_gaps
+
+
+def normalize_share_classes(
+    periods: tuple[PeriodFinancials, ...], preferred: float
+) -> tuple[tuple[PeriodFinancials, ...], tuple[str, ...]]:
+    """한국 종목: 보통주 수에 우선주가 섞인 기간만 우선주를 빼서 보통주 기준으로 맞춘다."""
+    if preferred <= 0 or len(periods) < 2:
+        return periods, ()
+    low = min(p.shares_diluted for p in periods)
+    result, gaps = [], []
+    for period in periods:
+        if period.shares_diluted - low < preferred * MIXED_CLASS_RATIO:
+            result.append(period)
+            continue
+        update = {
+            f: getattr(period, f) - preferred
+            for f in SHARE_FIELDS
+            if getattr(period, f) - preferred > 0
+        }
+        result.append(period.model_copy(update=update))
+        gaps.append(f"{period.period_end.isoformat()}: 주식수에 우선주 포함 - 보통주 기준으로 보정")
+    return tuple(result), tuple(gaps)
 
 
 def history_to_prices(frame: pd.DataFrame) -> PriceHistory:

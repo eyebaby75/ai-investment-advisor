@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from datetime import date
+
 import pytest
 
 from advisor.config import EngineConfig
@@ -14,6 +16,7 @@ from advisor.engine.estimates import (
 )
 from advisor.schemas.financials import FinancialSnapshot
 from advisor.schemas.market import EstimateSet
+from tests.conftest import make_quarter
 
 
 class TestFormulas:
@@ -67,3 +70,87 @@ class TestDefaultScenarios:
     def test_no_annual_data_raises(self, growth_company: FinancialSnapshot) -> None:
         with pytest.raises(ValueError, match="annual"):
             build_default_inputs(growth_company.model_copy(update={"annual": ()}), EngineConfig())
+
+
+def with_quarters(
+    snapshot: FinancialSnapshot, ends: list[date], revenue: float
+) -> FinancialSnapshot:
+    quarters = tuple(
+        make_quarter(
+            end,
+            revenue=revenue,
+            gross_profit=revenue * 0.6,
+            sga=revenue * 0.15,
+            rnd=revenue * 0.05,
+            shares_diluted=100.0 + i,
+        )
+        for i, end in enumerate(ends)
+    )
+    return snapshot.model_copy(update={"quarterly": quarters})
+
+
+RECENT = [date(2025, 3, 31), date(2025, 6, 30), date(2025, 9, 30), date(2025, 12, 31)]
+
+
+class TestTrailingBase:
+    """최근 4개 분기가 마지막 연간 실적보다 새로우면 TTM을 기준으로 삼는다 (삼성전자 사례)."""
+
+    def test_uses_ttm_when_quarters_are_newer(self, growth_company: FinancialSnapshot) -> None:
+        # Arrange: FY2024 매출 1728, 이후 4개 분기 매출 각 1000 → TTM 4000
+        snapshot = with_quarters(growth_company, RECENT, 1000.0)
+
+        # Act
+        inputs = build_default_inputs(snapshot, EngineConfig())
+        estimate = estimate_earnings(snapshot, EngineConfig())
+
+        # Assert
+        assert inputs["base"].revenue == pytest.approx(4000 * 1.2)
+        assert inputs["base"].gross_margin == pytest.approx(0.6)
+        assert inputs["base"].diluted_shares == pytest.approx(103.0)  # 최신 분기 주식수
+        assert (estimate.base_period, estimate.base_period_end) == ("ttm", date(2025, 12, 31))
+
+    def test_falls_back_to_annual_when_quarters_have_gap(
+        self, growth_company: FinancialSnapshot
+    ) -> None:
+        # Arrange: 2025-06 분기가 빠져 4개 분기가 1년을 넘는다
+        ends = [date(2024, 12, 31), date(2025, 3, 31), date(2025, 9, 30), date(2025, 12, 31)]
+        snapshot = with_quarters(growth_company, ends, 1000.0)
+
+        # Act
+        estimate = estimate_earnings(snapshot, EngineConfig())
+
+        # Assert
+        assert estimate.base_period == "annual"
+        assert estimate.scenarios["base"].revenue == pytest.approx(1728 * 1.2)
+
+    def test_annual_when_quarters_not_newer(self, growth_company: FinancialSnapshot) -> None:
+        ends = [date(2024, 3, 31), date(2024, 6, 30), date(2024, 9, 30), date(2024, 12, 31)]
+        snapshot = with_quarters(growth_company, ends, 1000.0)
+        assert estimate_earnings(snapshot, EngineConfig()).base_period == "annual"
+
+
+class TestConsensusGap:
+    def test_large_gap_raises_warning(self, growth_company: FinancialSnapshot) -> None:
+        # Arrange: 엔진 EPS(약 2.6)보다 컨센서스가 10배 크다
+        snapshot = growth_company.model_copy(update={"estimates": EstimateSet(next_fy_eps=26.0)})
+
+        # Act
+        estimate = estimate_earnings(snapshot, EngineConfig())
+
+        # Assert
+        assert estimate.consensus_gap_pct is not None
+        assert estimate.consensus_gap_pct < -0.5
+        assert any("컨센서스" in w for w in estimate.warnings)
+
+    def test_small_gap_no_warning(self, growth_company: FinancialSnapshot) -> None:
+        base_eps = estimate_earnings(growth_company, EngineConfig()).scenarios["base"].forward_eps
+        snapshot = growth_company.model_copy(
+            update={"estimates": EstimateSet(next_fy_eps=base_eps * 1.1)}
+        )
+        estimate = estimate_earnings(snapshot, EngineConfig())
+        assert estimate.consensus_gap_pct == pytest.approx(-1 / 11, rel=1e-6)
+        assert estimate.warnings == ()
+
+    def test_no_consensus_no_gap(self, growth_company: FinancialSnapshot) -> None:
+        estimate = estimate_earnings(growth_company, EngineConfig())
+        assert (estimate.consensus_gap_pct, estimate.warnings) == (None, ())

@@ -122,3 +122,31 @@ class TestTurnaround:
 
     def test_needs_two_periods(self) -> None:
         assert turnaround_stage((make_period(2024),)).stage == 0
+
+
+class TestTurnaroundApplicability:
+    def test_consistently_profitable_company_is_not_applicable(self) -> None:
+        # Arrange
+        periods = tuple(
+            make_period(year, revenue=100.0 + year % 10, operating_income=20.0, net_income=15.0)
+            for year in (2022, 2023, 2024)
+        )
+
+        # Act
+        result = turnaround_stage(periods)
+
+        # Assert
+        assert result.applicable is False
+        assert (result.stage, result.steps) == (0, ())
+
+    def test_recent_loss_makes_it_applicable(self) -> None:
+        # Arrange
+        prev = make_period(2023, revenue=100.0, operating_income=-10.0, net_income=-12.0)
+        curr = make_period(2024, revenue=110.0, operating_income=5.0, net_income=3.0)
+
+        # Act
+        result = turnaround_stage((prev, curr))
+
+        # Assert
+        assert result.applicable is True
+        assert len(result.steps) == 6
