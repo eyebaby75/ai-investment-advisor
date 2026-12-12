@@ -3,6 +3,7 @@ from __future__ import annotations
 import io
 import json
 import zipfile
+from collections.abc import Callable
 from datetime import date
 from typing import Any
 
@@ -10,7 +11,7 @@ import httpx
 import pytest
 
 from advisor.errors import DataUnavailableError
-from advisor.io.dart_source import DartClient, parse_corp_codes, parse_dart_list
+from advisor.io.dart_source import MAX_DART_PAGES, DartClient, parse_corp_codes, parse_dart_list
 from advisor.io.edgar_source import EdgarClient, parse_submissions
 from advisor.io.http import get_json
 
@@ -144,3 +145,107 @@ class TestDart:
         )
         with pytest.raises(DataUnavailableError, match="한국"):
             client.recent_filings("AAPL", start=date(2024, 1, 1), end=date(2024, 12, 31))
+
+
+def dart_page(rows: list[dict[str, str]], page: int, total_page: int) -> dict[str, object]:
+    return {"status": "000", "page_no": page, "total_page": total_page, "list": rows}
+
+
+def dart_row(name: str, day: str, no: str) -> dict[str, str]:
+    return {"report_nm": name, "rcept_dt": day, "rcept_no": no}
+
+
+class TestDartPaging:
+    """대기업은 공시가 100건을 넘어 정기보고서가 첫 페이지에서 밀려난다."""
+
+    def _client(self, handler: Callable[[httpx.Request], httpx.Response]) -> DartClient:
+        return DartClient(
+            "KEY", http=httpx.Client(transport=httpx.MockTransport(handler)), sleep=no_sleep
+        )
+
+    def test_queries_periodic_and_major_reports_separately(self) -> None:
+        # Arrange
+        seen: list[str] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.url.path.endswith("corpCode.xml"):
+                return httpx.Response(200, content=corp_zip())
+            kind = request.url.params["pblntf_ty"]
+            seen.append(kind)
+            row = (
+                dart_row("분기보고서 (2024.09)", "20241114", "1")
+                if kind == "A"
+                else dart_row("주요사항보고서(유상증자결정)", "20241105", "2")
+            )
+            return httpx.Response(200, json=dart_page([row], 1, 1))
+
+        # Act
+        events = self._client(handler).recent_filings(
+            "005930.KS", start=date(2024, 1, 1), end=date(2024, 12, 31)
+        )
+
+        # Assert
+        assert sorted(seen) == ["A", "B"]
+        assert [e.form for e in events] == ["DART:분기보고서", "DART:유상증자"]
+
+    def test_follows_pages_until_total_page(self) -> None:
+        # Arrange
+        pages: list[str] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.url.path.endswith("corpCode.xml"):
+                return httpx.Response(200, content=corp_zip())
+            if request.url.params["pblntf_ty"] == "B":
+                return httpx.Response(200, json={"status": "013", "message": "없음"})
+            page = int(request.url.params["page_no"])
+            pages.append(str(page))
+            row = dart_row(f"분기보고서 (2024.0{page})", f"2024010{page}", f"A{page}")
+            return httpx.Response(200, json=dart_page([row], page, 3))
+
+        # Act
+        events = self._client(handler).recent_filings(
+            "005930.KS", start=date(2024, 1, 1), end=date(2024, 12, 31)
+        )
+
+        # Assert
+        assert pages == ["1", "2", "3"]
+        assert len(events) == 3
+
+    def test_page_limit_caps_requests(self) -> None:
+        # Arrange
+        calls: list[int] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.url.path.endswith("corpCode.xml"):
+                return httpx.Response(200, content=corp_zip())
+            page = int(request.url.params["page_no"])
+            calls.append(page)
+            row = dart_row(
+                "사업보고서 (2023.12)", "20240301", f"{request.url.params['pblntf_ty']}{page}"
+            )
+            return httpx.Response(200, json=dart_page([row], page, 999))
+
+        # Act
+        self._client(handler).recent_filings(
+            "005930.KS", start=date(2024, 1, 1), end=date(2024, 12, 31)
+        )
+
+        # Assert
+        assert max(calls) == MAX_DART_PAGES
+
+    def test_duplicate_receipts_are_merged(self) -> None:
+        # Arrange
+        same = dart_row("주요사항보고서(자기주식취득결정)", "20240601", "SAME")
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.url.path.endswith("corpCode.xml"):
+                return httpx.Response(200, content=corp_zip())
+            return httpx.Response(200, json=dart_page([same], 1, 1))
+
+        # Act
+        events = self._client(handler).recent_filings(
+            "005930.KS", start=date(2024, 1, 1), end=date(2024, 12, 31)
+        )
+
+        # Assert
+        assert len(events) == 1

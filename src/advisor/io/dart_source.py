@@ -20,6 +20,11 @@ CORP_CODE_URL = "https://opendart.fss.or.kr/api/corpCode.xml"
 LIST_URL = "https://opendart.fss.or.kr/api/list.json"
 VIEWER_URL = "https://dart.fss.or.kr/dsaf001/main.do?rcpNo={rcept_no}"
 NO_DATA = "013"
+# A=정기공시(사업·반기·분기), B=주요사항보고(증자·사채·자기주식). 전체 조회는 최신 100건만 와서
+# 대기업은 정기보고서가 밀려나므로 유형별로 나눠 페이지를 따라간다.
+REPORT_TYPES = ("A", "B")
+PAGE_SIZE = "100"
+MAX_DART_PAGES = 5
 # 보고서명 키워드 → 분류 (희석·정기 공시만 추린다)
 KEYWORDS = (
     ("유상증자", "DART:유상증자"),
@@ -93,11 +98,24 @@ class DartClient:
         if market_of(ticker) != "KR":
             raise DataUnavailableError("DART는 한국 상장 종목(######.KS/KQ)만 조회할 수 있습니다")
         corp_code = self.corp_code_for(ticker.split(".", maxsplit=1)[0])
-        params = {
+        base = {
             "crtfc_key": self._key,
             "corp_code": corp_code,
-            "page_count": "100",
+            "page_count": PAGE_SIZE,
             "bgn_de": start.strftime("%Y%m%d"),
             "end_de": end.strftime("%Y%m%d"),
         }
-        return parse_dart_list(get_json(self._http, LIST_URL, params=params, sleep=self._sleep))
+        events = [e for kind in REPORT_TYPES for e in self._pages({**base, "pblntf_ty": kind})]
+        unique = {event.url: event for event in events}
+        return tuple(sorted(unique.values(), key=lambda e: e.filed, reverse=True))
+
+    def _pages(self, params: dict[str, str]) -> list[FilingEvent]:
+        events: list[FilingEvent] = []
+        for page in range(1, MAX_DART_PAGES + 1):
+            payload = get_json(
+                self._http, LIST_URL, params={**params, "page_no": str(page)}, sleep=self._sleep
+            )
+            events.extend(parse_dart_list(payload))
+            if page >= int(payload.get("total_page", 1) or 1):
+                break
+        return events
