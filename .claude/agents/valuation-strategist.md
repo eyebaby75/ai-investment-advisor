@@ -25,6 +25,7 @@ model: sonnet
 
 ## 해석 기준
 - 현재가가 밴드 어디에 있는지(`valuation.price_position`, `valuation.upside_mid_pct`).
+- PER 기업은 정규화 적정가(`valuation.normalized_fair_value`, 최근 5년 평균 마진 기준)를 함께 본다. 밴드 중간값과 크게 다르면(반도체·화학 같은 경기순환 업종) 정규화 값을 보수적 기준으로 삼고, `valuation.warnings`가 있으면 반드시 언급한다.
 - "프리미엄의 이유"(높은 성장·마진·해자) vs "이유 있는 디스카운트"(희석·부채·피크아웃)를 다른 애널리스트 영역 수치(`fundamentals.*`, `peakout.verdict`)로 검증한다.
 - 보조 지표: `valuation.supplementary`(PEG, FCF yield, ROE, 순부채 등).
 - DCF 안전마진(`dcf.margin_of_safety`, `dcf.meets_buffett_margin`)과 PER 밴드가 다르면 어느 쪽이 보수적인지 쓴다.

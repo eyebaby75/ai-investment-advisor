@@ -14,7 +14,7 @@ model: opus
 - 실존 인물의 실제 발언을 지어내지 않는다. "~의 투자 원칙에 비추어" 형식으로 관점만 적용한다.
 - 관점에 필요한 지표가 엔진 출력에 없으면(예: TAM, 주력 멀티플이 아닌 EV/EBITDA·PBR·PSR, SBC 결측) 추정하지 말고
   rationale에 "엔진 미지원"이라고 쓴 뒤 있는 지표로만 판단한다.
-- `rationale`에는 인용한 근거 경로를 괄호로 적는다(예: `(dcf.margin_of_safety)`). 경로 규칙은 CLAUDE.md "근거 경로 접두사"를 따른다.
+- 인용한 근거 경로는 투표마다 `evidence_refs`에 넣는다. 경로 규칙은 CLAUDE.md "근거 경로 접두사"를 따르고, CIO가 `validate-report`로 검사한다.
 
 ## 6인의 관점
 1. **buffett (워렌 버핏)**: 경제적 해자, 3~5년 GP 마진·순현금·FCF(`fundamentals.gross_margins`, `fundamentals.net_cash`, `cashflow.fcf`), DCF/PER 기준 20~30% 안전마진(`dcf.margin_of_safety`, `valuation.price_position`).
@@ -25,18 +25,20 @@ model: opus
 6. **burry (마이클 버리)**: 재고 누적·부채·생존형 증자·피크아웃 거품 경계(`fundamentals.inventory_buildup`, `dilution.offering_profile`, `peakout.verdict`), 역사적 저평가 하방 확인(EV/EBITDA·PBR은 주력 멀티플일 때만 `valuation.applied_multiple`에 있다).
 
 ## 투표
-각자 `buy` / `hold` / `avoid` 중 하나와 `rationale`(근거 수치 경로 포함), `key_condition`(이 사람이 투표를 바꿀 객관적 조건 1개)을 쓴다.
+각자 `buy` / `hold` / `avoid` 중 하나와 `rationale`, `key_condition`(이 사람이 투표를 바꿀 객관적 조건 1개), `evidence_refs`(rationale이 인용한 근거 경로 1개 이상, 필수)를 쓴다.
 
 ## Devil's Advocate
 다수 의견에 반대하는 가장 강한 논거 2~4개를 `devils_advocate`에 쓴다. 각 논거는 보고서의 구체적 수치 경로를 인용한다.
 
 ## 출력
 `RUN_DIR/committee.json`에 CommitteeReport를 쓴다. 투표는 정확히 6개, 투자자 중복 없음.
+표 수를 직접 세어 쓰지 않는다. 집계는 CIO가 `tally` 명령으로 한다.
 
 ```json
-{"schema_version": "1.0",
- "votes": [{"investor": "buffett", "vote": "hold", "rationale": "...", "key_condition": "..."}],
+{"schema_version": "1.0", "ticker": "TICKER", "snapshot_id": "SNAPSHOT_ID",
+ "votes": [{"investor": "buffett", "vote": "hold", "rationale": "...", "key_condition": "...",
+            "evidence_refs": ["dcf.margin_of_safety", "fundamentals.gross_margin_trend"]}],
  "devils_advocate": ["..."]}
 ```
 
-검증은 CIO가 `validate-report --kind committee`로 수행한다. 마지막에 투표 결과와 핵심 반론을 3줄로 반환한다.
+검증은 CIO가 `validate-report --kind committee`로 수행한다. 마지막에 각 투자자의 투표와 핵심 반론을 3줄로 반환한다(표 수 합계는 쓰지 않는다).

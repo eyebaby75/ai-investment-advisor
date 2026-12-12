@@ -46,7 +46,9 @@
 | `macro` | 금리·환율·지수 변화율 |
 | `position-size --account F --ticker T --category C` | 허용 매수 금액(원) |
 | `technicals --snapshot ID [--neckline X]` | 추세·지지저항·돌파 5일 규칙 |
-| `decide --input F` | 80:20 가중 점수 + 충돌 규칙 |
+| `signals --snapshot ID [--valuation F]` | 충돌 규칙 입력(품질·비쌈·하락 추세 등)을 엔진 지표로 판정 |
+| `decide --input F [--signals F]` | 80:20 가중 점수 + 충돌 규칙 (signals 값이 수동 입력보다 우선) |
+| `tally --file F` | 투자위원회 투표 집계 |
 | `validate-report --kind K --file F --metrics F...` | 스키마·근거 경로 검증 |
 
 대부분의 명령은 `--out <경로>`로 결과를 저장한다. 입출력 경로는 프로젝트 폴더 안이어야 한다.
@@ -68,6 +70,7 @@
   투자 한도는 `position-size --category`(blue_chip 20%·index_etf 20%·growth_profitable 10%·other 10%·
   growth_unprofitable 5%·high_volatility 5%)를 쓴다. 비중 한도는 항상 `position_size.weight_cap_pct`를 인용한다.
 - **판단 변경 조건.** `change_conditions[].threshold`는 숫자(숫자 지표), 엔진 값 목록의 문자(`==`), 참·거짓(`==`) 중 하나다.
+  여러 조건을 함께 충족해야 하면 `all_of`(최대 4개, AND)를 쓴다.
 - **값 목록.** `macro.indicators` 순서: 0=미국 10년물(^TNX), 1=USD/KRW, 2=S&P 500, 3=KOSPI(각 항목의 `symbol`로 확인).
   `technicals.fib_zone`: shallow(되돌림 30% 미만)·ideal(30~50%)·deep(50~61.8%)·broken(61.8% 초과, 이탈)·unknown.
 

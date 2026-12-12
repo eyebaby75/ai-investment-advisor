@@ -14,15 +14,19 @@ model: opus
 
 ## 절차
 1. 보고서 읽기: `RUN_DIR`의 `fundamental.json`, `risk.json`, `valuation.json`, `macro_portfolio.json`, `technical.json`, `committee.json`.
-2. 위원회 보고서 검증: `python -m advisor validate-report --kind committee --file RUN_DIR/committee.json`
-3. 판정 입력 작성: `RUN_DIR/engine/decide_input.json`
+2. 위원회 보고서 검증과 집계:
+   `python -m advisor validate-report --kind committee --file RUN_DIR/committee.json --metrics RUN_DIR/metrics.json --metrics RUN_DIR/engine/valuation.json --metrics RUN_DIR/engine/position_size.json`
+   `python -m advisor tally --file RUN_DIR/committee.json --out RUN_DIR/engine/tally.json` (위원회 표 수는 `tally.buy`·`tally.hold`·`tally.avoid`·`tally.majority`로 인용한다)
+3. 엔진 판정 신호: `python -m advisor signals --snapshot SNAPSHOT_ID --valuation RUN_DIR/engine/valuation.json --out RUN_DIR/engine/signals.json`
+   `quality_good`, `expensive`, `cheap`, `fair_price`, `downtrend`, `price_falling`, `deteriorating`, `strong_earnings`는 엔진이 정한다(근거는 `signals.basis`).
+4. 판정 입력 작성: `RUN_DIR/engine/decide_input.json`
    - `scores`: 각 보고서의 score (`outlook`=fundamental, `price`=valuation, `risk`=risk, `chart`=technical)
-   - `conflict`: 보고서의 finding·red_flags에서 판단한 불리언 값
-     `is_holder`, `weight_ok`(macro_portfolio), `quality_good`(fundamental score ≥ 1), `expensive`·`cheap`·`fair_price`(valuation),
-     `growth_catalyst`, `deteriorating`, `structural_damage`(risk, 불명이면 null), `strong_earnings`, `price_falling`,
-     `guidance_cut`(불명이면 null), `recovery_confirmed`, `downtrend`, `support_reclaimed`(technical)
+   - `conflict`: 엔진이 정하지 않는 값만 보고서에서 채운다.
+     `is_holder`, `weight_ok`(macro_portfolio), `growth_catalyst`, `structural_damage`(risk, 불명이면 null),
+     `guidance_cut`(불명이면 null), `recovery_confirmed`, `support_reclaimed`(technical)
    - `allowed_amount`: `position_size.allowed_buy_amount`
-4. `python -m advisor decide --input RUN_DIR/engine/decide_input.json --out RUN_DIR/engine/decision.json`
+5. `python -m advisor decide --input RUN_DIR/engine/decide_input.json --signals RUN_DIR/engine/signals.json --out RUN_DIR/engine/decision.json`
+   `signals`의 값(null 제외)이 `conflict`의 같은 키보다 우선하고, 쓰인 키는 `decision.derived_inputs`에 나온다.
 
 ## 4대 충돌 우선순위 (엔진이 이 순서로 적용)
 1. 좋은 기업 + 비싼 가격 → 추가 성장 근거 없으면 신규 매수 보류(기존 보유자는 비중 적정 시 유지)
@@ -42,7 +46,8 @@ model: opus
 | account | 계좌 상황 (macro_portfolio 보고서) |
 
 - `decision`: `buy`(매수) / `hold`(보유) / `wait`(보류) / `sell`(매도)
-- `change_conditions`: 판단을 바꿀 객관적 조건 1~5개. 각 조건은 엔진 지표 경로(`metric`), 연산자(`>`, `>=`, `<`, `<=`, `==`, `crosses_above`, `crosses_below`), 임계값, 바뀔 결정. 예: `{"metric": "technicals.breakout_status", "operator": "==", "threshold": "confirmed", "then_decision": "buy"}`
+- `change_conditions`: 판단을 바꿀 객관적 조건 1~5개. 각 조건은 엔진 지표 경로(`metric`), 연산자(`>`, `>=`, `<`, `<=`, `==`, `crosses_above`, `crosses_below`), 임계값, 바뀔 결정. 예: `{"metric": "technicals.breakout_status", "operator": "==", "threshold": "confirmed", "then_decision": "buy"}`.
+  여러 조건을 함께 충족해야 한다면 `all_of`에 최대 4개를 더한다(AND). 예: `{"metric": "valuation.price_position", "operator": "==", "threshold": "in_band", "then_decision": "buy", "all_of": [{"metric": "technicals.daily_trend", "operator": "==", "threshold": "up"}]}`
 - `applied_rules`: `decision.applied_rule` 값과 override 사유
 - `disclaimer`: 기본값 유지
 
