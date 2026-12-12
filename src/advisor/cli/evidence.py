@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import typing
 from collections.abc import Iterator
+from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from pydantic import BaseModel
@@ -77,10 +78,20 @@ def _text_problem(value: Any, cond: Clause) -> str | None:
     return "허용되지 않는 값" if allowed and cond.threshold not in allowed else None
 
 
+def _is_number(value: Any) -> bool:
+    """금액(Decimal)은 JSON에 "10000000" 같은 문자열로 저장되므로 숫자 문자열도 숫자로 본다."""
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, int | float):
+        return True
+    try:
+        return isinstance(value, str) and Decimal(value).is_finite()
+    except InvalidOperation:
+        return False
+
+
 def _number_problem(value: Any, cond: Clause) -> str | None:
-    if isinstance(value, bool) or not isinstance(value, int | float):
-        return "숫자 임계값은 숫자 지표에만 씁니다"
-    return None
+    return None if _is_number(value) else "숫자 임계값은 숫자 지표에만 씁니다"
 
 
 def _condition_problem(bundle: Any, cond: Clause) -> dict[str, Any] | None:

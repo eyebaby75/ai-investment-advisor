@@ -825,3 +825,86 @@ class TestKoreanFetch:
         assert code == 0
         saved = json.loads((workspace / "cache" / f"{out['snapshot_id']}.json").read_text("utf-8"))
         assert saved["share_count"]["common_outstanding"] == 10.0
+
+
+class TestDecimalAndConstraintConditions:
+    def _position(self, workspace: Path, capsys: pytest.CaptureFixture[str]) -> None:
+        run(["metrics", "--snapshot", SID, "--out", "run/metrics.json"], capsys)
+        account = write(
+            workspace / "acct.json",
+            {
+                "total_assets": "100000000",
+                "cash": "100000000",
+                "max_tolerable_loss_pct": 0.1,
+                "holdings": [],
+            },
+        )
+        run(
+            [
+                "position-size",
+                "--account",
+                account,
+                "--ticker",
+                "AAPL",
+                "--category",
+                "blue_chip",
+                "--out",
+                "run/engine/position_size.json",
+            ],
+            capsys,
+        )
+
+    def _validate(
+        self, workspace: Path, capsys: pytest.CaptureFixture[str], condition: dict[str, object]
+    ) -> tuple[int, dict[str, Any]]:
+        report = write(workspace / "f.json", final_report([condition]))
+        return run(
+            [
+                "validate-report",
+                "--kind",
+                "final",
+                "--file",
+                report,
+                "--metrics",
+                "run/metrics.json",
+                "--metrics",
+                "run/engine/position_size.json",
+            ],
+            capsys,
+        )
+
+    def test_decimal_amount_accepts_numeric_threshold(
+        self, workspace: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        # Arrange: 금액은 Decimal이라 JSON에 문자열("10000000")로 저장된다
+        self._position(workspace, capsys)
+        condition = {
+            "metric": "position_size.allowed_buy_amount",
+            "operator": ">",
+            "threshold": 0,
+            "then_decision": "buy",
+        }
+
+        # Act
+        code, out = self._validate(workspace, capsys, condition)
+
+        # Assert
+        assert (code, out["invalid_conditions"]) == (0, [])
+
+    def test_unknown_binding_constraint_fails(
+        self, workspace: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        self._position(workspace, capsys)
+        condition = {
+            "metric": "position_size.binding_constraint",
+            "operator": "==",
+            "threshold": "money",
+            "then_decision": "buy",
+        }
+        code, out = self._validate(workspace, capsys, condition)
+        assert code != 0
+        assert set(out["invalid_conditions"][0]["allowed"]) == {
+            "weight",
+            "cash_floor",
+            "loss_limit",
+        }

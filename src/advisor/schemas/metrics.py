@@ -147,7 +147,7 @@ class PositionLimit(FrozenModel):
     room_by_cash: Decimal
     room_by_loss: Decimal
     allowed_buy_amount: Decimal
-    binding_constraint: str
+    binding_constraint: Literal["weight", "cash_floor", "loss_limit"]
     cash_ratio_after: float
     holdings_count_after: int
     warnings: tuple[str, ...]
