@@ -138,7 +138,8 @@ def normalize_share_classes(
             if getattr(period, f) - preferred > 0
         }
         result.append(period.model_copy(update=update))
-        gaps.append(f"{period.period_end.isoformat()}: 주식수에 우선주 포함 - 보통주 기준으로 보정")
+        label = f"{period.period_end.isoformat()}({period.period_type})"
+        gaps.append(f"{label}: 주식수에 우선주 포함 - 보통주 기준으로 보정")
     return tuple(result), tuple(gaps)
 
 

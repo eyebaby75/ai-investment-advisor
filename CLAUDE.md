@@ -62,7 +62,12 @@
 - **점수(-2~+2).** +2/−2는 그 기준의 근거가 한 방향으로 뚜렷할 때, ±1은 대체로 한 방향이지만 반대 근거나
   결측이 있을 때, 0은 중립이거나 엔진이 `insufficient_data`·`unknown`을 낼 때 쓴다.
 - **엔진 경고.** `estimates.warnings`가 있으면(엔진 EPS와 컨센서스 차이 50% 초과 등) 해당 수치에 기댄 판단을
-  "잠정"으로 표시한다. `turnaround.applicable`이 false면 턴어라운드 단계는 "해당 없음"으로 쓴다.
+  "잠정"으로 표시한다. `valuation.warnings`(적정가가 현재가의 2배 초과)가 있으면 경기 정점 실적을 연장했을
+  가능성을 반드시 언급한다. `turnaround.applicable`이 false면 턴어라운드 단계는 "해당 없음"으로 쓴다.
+- **두 가지 유형 이름.** 적정가는 `valuation.company_type`(profitable_growth·unprofitable_growth·financial·industrial),
+  투자 한도는 `position-size --category`(blue_chip 20%·index_etf 20%·growth_profitable 10%·other 10%·
+  growth_unprofitable 5%·high_volatility 5%)를 쓴다. 비중 한도는 항상 `position_size.weight_cap_pct`를 인용한다.
+- **판단 변경 조건.** `change_conditions[].threshold`는 숫자(숫자 지표), 엔진 값 목록의 문자(`==`), 참·거짓(`==`) 중 하나다.
 - **값 목록.** `macro.indicators` 순서: 0=미국 10년물(^TNX), 1=USD/KRW, 2=S&P 500, 3=KOSPI(각 항목의 `symbol`로 확인).
   `technicals.fib_zone`: shallow(되돌림 30% 미만)·ideal(30~50%)·deep(50~61.8%)·broken(61.8% 초과, 이탈)·unknown.
 

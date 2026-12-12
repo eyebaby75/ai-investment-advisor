@@ -108,6 +108,7 @@ class ValuationResult(FrozenModel):
     upside_mid_pct: float
     price_position: Literal["below_band", "in_band", "above_band"]
     supplementary: dict[str, MaybeFloat]
+    warnings: tuple[str, ...] = ()
 
 
 class DcfResult(FrozenModel):

@@ -484,6 +484,67 @@ class TestFinalValidation:
         assert "숫자 임계값" in out["invalid_conditions"][0]["reason"]
 
 
+class TestBooleanConditions:
+    def test_boolean_threshold_on_boolean_metric_passes(
+        self, workspace: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        # Arrange: 참·거짓 지표를 metrics.json에 넣는다
+        run(["metrics", "--snapshot", SID, "--out", "run/metrics.json"], capsys)
+        condition = {
+            "metric": "technicals.breakout_volume_ok",
+            "operator": "==",
+            "threshold": True,
+            "then_decision": "buy",
+        }
+        report = write(workspace / "f.json", final_report([condition]))
+        bundle = json.loads((workspace / "run" / "metrics.json").read_text(encoding="utf-8"))
+        bundle["technicals"]["breakout_volume_ok"] = False
+        write(workspace / "run" / "metrics.json", bundle)
+
+        # Act
+        code, out = run(
+            [
+                "validate-report",
+                "--kind",
+                "final",
+                "--file",
+                report,
+                "--metrics",
+                "run/metrics.json",
+            ],
+            capsys,
+        )
+
+        # Assert
+        assert (code, out["invalid_conditions"]) == (0, [])
+
+    def test_boolean_threshold_on_number_fails(
+        self, workspace: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        run(["metrics", "--snapshot", SID, "--out", "run/metrics.json"], capsys)
+        condition = {
+            "metric": "cashflow.cash_runway_months",
+            "operator": "==",
+            "threshold": True,
+            "then_decision": "buy",
+        }
+        report = write(workspace / "f.json", final_report([condition]))
+        code, out = run(
+            [
+                "validate-report",
+                "--kind",
+                "final",
+                "--file",
+                report,
+                "--metrics",
+                "run/metrics.json",
+            ],
+            capsys,
+        )
+        assert code != 0
+        assert "참·거짓" in out["invalid_conditions"][0]["reason"]
+
+
 class TestEvidenceMerge:
     def test_same_stem_is_merged_not_overwritten(
         self, workspace: Path, capsys: pytest.CaptureFixture[str]

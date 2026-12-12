@@ -161,6 +161,15 @@ def _position(
     return "above_band" if price > high else "in_band"
 
 
+UPSIDE_WARNING_PCT = 100.0  # 적정가 중간값이 현재가의 2배를 넘으면 경고
+
+
+def _valuation_warnings(upside_mid_pct: float) -> tuple[str, ...]:
+    if upside_mid_pct <= UPSIDE_WARNING_PCT:
+        return ()
+    return ("적정가 중간값이 현재가의 2배 초과: 경기 정점 실적·일시적 마진을 연장했는지 확인 필요",)
+
+
 def value_company(
     snapshot: FinancialSnapshot,
     estimate: EarningsEstimate,
@@ -176,6 +185,7 @@ def value_company(
     multiple, source = select_conservative_multiple(bench)
     low, mid, high = _band_scenarios(kind, estimate, last, multiple)
     price = snapshot.price.last_close
+    upside = (mid / price - 1) * 100 if price > 0 else 0.0
     return ValuationResult(
         company_type=kind,
         classification_reason=reason,
@@ -186,7 +196,8 @@ def value_company(
         fair_value_mid=mid,
         fair_value_high=high,
         current_price=price,
-        upside_mid_pct=(mid / price - 1) * 100 if price > 0 else 0.0,
+        upside_mid_pct=upside,
         price_position=_position(price, low, high),
         supplementary=_supplementary(kind, estimate, last, multiple, price),
+        warnings=_valuation_warnings(upside),
     )

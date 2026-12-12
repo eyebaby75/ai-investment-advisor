@@ -193,7 +193,7 @@ class TestKoreanShareClasses:
 
         # Assert
         assert [p.shares_diluted for p in periods] == [5970.0, 5807.0]
-        assert any("우선주" in g for g in gaps)
+        assert gaps == ("2024-12-31(annual): 주식수에 우선주 포함 - 보통주 기준으로 보정",)
 
     def test_consistent_series_is_untouched(self) -> None:
         income, balance, cashflow = self._frames([5940.0, 5970.0], 823.0)

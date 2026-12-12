@@ -77,6 +77,8 @@ def fibonacci_retracement(
     """되돌림 비율 = (고점 − 현재가) ÷ (고점 − 저점). 30~50% 이상적, 61.8% 초과는 이탈."""
     if swing_high <= swing_low:
         return None, "unknown"
+    if price < swing_low:
+        return None, "broken"  # 스윙 저점 아래: 되돌림 비율(>100%)은 의미가 없다
     ratio = (swing_high - price) / (swing_high - swing_low)
     if ratio < 0.30:
         return ratio, "shallow"

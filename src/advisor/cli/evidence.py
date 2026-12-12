@@ -64,20 +64,41 @@ def literal_choices(field_name: str) -> tuple[str, ...]:
     return tuple(sorted(choices))
 
 
+def _bool_problem(value: Any, cond: ChangeCondition) -> str | None:
+    if isinstance(value, bool) and cond.operator == "==":
+        return None
+    return "참·거짓 임계값은 참·거짓 지표에 == 로만 씁니다"
+
+
+def _text_problem(value: Any, cond: ChangeCondition) -> str | None:
+    if not isinstance(value, str) or cond.operator != "==":
+        return "문자 임계값은 문자 지표에 == 로만 씁니다"
+    allowed = literal_choices(cond.metric.rsplit(".", 1)[-1])
+    return "허용되지 않는 값" if allowed and cond.threshold not in allowed else None
+
+
+def _number_problem(value: Any, cond: ChangeCondition) -> str | None:
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return "숫자 임계값은 숫자 지표에만 씁니다"
+    return None
+
+
 def _condition_problem(bundle: Any, cond: ChangeCondition) -> dict[str, Any] | None:
     value = lookup(bundle, cond.metric)
     if value is _MISSING:
         return {"metric": cond.metric, "reason": "지표 경로가 엔진 출력에 없습니다"}
-    if isinstance(cond.threshold, str):
-        if not isinstance(value, str) or cond.operator != "==":
-            return {"metric": cond.metric, "reason": "문자 임계값은 문자 지표에 == 로만 씁니다"}
-        allowed = literal_choices(cond.metric.rsplit(".", 1)[-1])
-        if allowed and cond.threshold not in allowed:
-            return {"metric": cond.metric, "reason": "허용되지 않는 값", "allowed": list(allowed)}
+    if isinstance(cond.threshold, bool):
+        reason = _bool_problem(value, cond)
+    elif isinstance(cond.threshold, str):
+        reason = _text_problem(value, cond)
+    else:
+        reason = _number_problem(value, cond)
+    if reason is None:
         return None
-    if isinstance(value, bool) or not isinstance(value, int | float):
-        return {"metric": cond.metric, "reason": "숫자 임계값은 숫자 지표에만 씁니다"}
-    return None
+    problem: dict[str, Any] = {"metric": cond.metric, "reason": reason}
+    if reason == "허용되지 않는 값":
+        problem["allowed"] = list(literal_choices(cond.metric.rsplit(".", 1)[-1]))
+    return problem
 
 
 def condition_problems(

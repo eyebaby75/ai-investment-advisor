@@ -68,7 +68,7 @@ class ChangeCondition(FrozenModel):
 
     metric: Annotated[str, Field(min_length=1, max_length=200)]
     operator: Literal[">", ">=", "<", "<=", "==", "crosses_above", "crosses_below"]
-    threshold: float | str
+    threshold: bool | float | str
     then_decision: Decision
 
 

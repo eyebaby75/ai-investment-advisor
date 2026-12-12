@@ -140,3 +140,26 @@ class TestValueCompany:
         result = value_company(growth_company, estimate, bench, force_type="unprofitable_growth")
         assert result.primary_multiple == "forward_psr"
         assert "override" in result.classification_reason
+
+
+class TestValuationWarnings:
+    """적정가가 현재가의 2배를 넘으면 경기 정점 실적을 연장했을 위험을 경고한다 (삼성전자 사례)."""
+
+    def test_extreme_upside_warns(self, growth_company: FinancialSnapshot) -> None:
+        # Arrange: 현재가 100, 적용 PER 50배 → 적정가 중간값이 200을 훌쩍 넘는다
+        estimate = estimate_earnings(growth_company, EngineConfig())
+        bench = MultipleBenchmark(user=50.0, basis="forward")
+
+        # Act
+        result = value_company(growth_company, estimate, bench)
+
+        # Assert
+        assert result.upside_mid_pct > 100
+        assert any("2배" in w for w in result.warnings)
+
+    def test_normal_upside_no_warning(self, growth_company: FinancialSnapshot) -> None:
+        estimate = estimate_earnings(growth_company, EngineConfig())
+        bench = MultipleBenchmark(user=10.0, basis="forward")
+        result = value_company(growth_company, estimate, bench)
+        assert result.upside_mid_pct < 100
+        assert result.warnings == ()

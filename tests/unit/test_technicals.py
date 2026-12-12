@@ -74,6 +74,10 @@ class TestFibonacci:
     def test_invalid_swing(self) -> None:
         assert fibonacci_retracement(100.0, 100.0, 50.0) == (None, "unknown")
 
+    def test_price_below_swing_low_is_broken_without_ratio(self) -> None:
+        # 현재가가 스윙 저점 아래면 되돌림 비율(>100%)은 의미가 없다 (삼성전자 7.03 사례)
+        assert fibonacci_retracement(99.0, 100.0, 92.0) == (None, "broken")
+
 
 class TestStochastic:
     def test_overbought_at_top_of_range(self) -> None:
