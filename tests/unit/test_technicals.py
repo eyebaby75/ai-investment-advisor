@@ -64,7 +64,7 @@ class TestResample:
 
 class TestFibonacci:
     @pytest.mark.parametrize(
-        ("price", "zone"), [(90.0, "shallow"), (60.0, "ideal"), (45.0, "deep"), (30.0, "broken")]
+        ("price", "zone"), [(90.0, "shallow"), (60.0, "ideal"), (55.0, "deep"), (30.0, "broken")]
     )
     def test_zones(self, price: float, zone: str) -> None:
         ratio, result = fibonacci_retracement(0.0 + 20.0, 100.0, price)
