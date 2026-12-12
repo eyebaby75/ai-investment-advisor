@@ -39,6 +39,7 @@
 | `fetch --ticker T [--overrides F]` | yfinance + SEC EDGAR(미국) / OpenDART(한국) 스냅샷 |
 | `metrics --snapshot ID` | 재무·현금흐름·추정·희석·피크아웃·턴어라운드·차트 전체 |
 | `benchmark --multiple M --peers A,B` | 피어 멀티플 평균 → MultipleBenchmark |
+| `classify --snapshot ID [--force-type T]` | 기업 유형·핵심 멀티플·벤치마크 기준(벤치마크 불필요, 먼저 실행) |
 | `valuation --snapshot ID --benchmark F` | 유형별 적정 주가 밴드 |
 | `dcf --snapshot ID --params F` | DCF 내재가치·안전마진 |
 | `sensitivity --snapshot ID --per X` | EPS × 금리 시나리오 9칸 |
@@ -49,6 +50,21 @@
 | `validate-report --kind K --file F --metrics F...` | 스키마·근거 경로 검증 |
 
 대부분의 명령은 `--out <경로>`로 결과를 저장한다. 입출력 경로는 프로젝트 폴더 안이어야 한다.
+
+## 실행·근거 공통 규칙 (모든 에이전트)
+
+- **python 경로.** `python`이 가상환경 것이 아니면 `.venv/bin/python -m advisor ...`로 실행한다.
+- **`--out`을 쓰면 표준출력은 `{"saved": 경로}`뿐이다.** 값은 저장된 파일을 Read로 읽어 인용한다.
+- **근거 경로 접두사.** `metrics.json`의 값은 최상위 키 그대로(`cashflow.fcf`, `technicals.daily_trend`),
+  `RUN_DIR/engine/<이름>.json`의 값은 파일 이름이 접두사다(`valuation.fair_value_mid`,
+  `position_size.allowed_buy_amount`, `macro.indicators.1.change_3m_pct`). 같은 접두사(예: `technicals`)는 합쳐진다.
+- **`--metrics`는 하나씩 적는다.** zsh에서 `$m` 같은 변수에 여러 개를 담으면 한 인자로 넘어가 오류가 난다.
+- **점수(-2~+2).** +2/−2는 그 기준의 근거가 한 방향으로 뚜렷할 때, ±1은 대체로 한 방향이지만 반대 근거나
+  결측이 있을 때, 0은 중립이거나 엔진이 `insufficient_data`·`unknown`을 낼 때 쓴다.
+- **엔진 경고.** `estimates.warnings`가 있으면(엔진 EPS와 컨센서스 차이 50% 초과 등) 해당 수치에 기댄 판단을
+  "잠정"으로 표시한다. `turnaround.applicable`이 false면 턴어라운드 단계는 "해당 없음"으로 쓴다.
+- **값 목록.** `macro.indicators` 순서: 0=미국 10년물(^TNX), 1=USD/KRW, 2=S&P 500, 3=KOSPI(각 항목의 `symbol`로 확인).
+  `technicals.fib_zone`: shallow(되돌림 30% 미만)·ideal(30~50%)·deep(50~61.8%)·broken(61.8% 초과, 이탈)·unknown.
 
 ## 개발 규칙
 

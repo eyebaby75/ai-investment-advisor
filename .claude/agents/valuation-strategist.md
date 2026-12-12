@@ -11,7 +11,8 @@ model: sonnet
 - 서로 다른 섹터의 피어, Trailing과 Forward 혼용은 금지다. 엔진도 혼용을 거부한다.
 
 ## 절차
-1. 기업 유형 확인: `python -m advisor valuation`이 분류 근거(`classification_reason`)를 준다. 분류가 틀렸다고 판단하면 `--force-type`으로 재계산하고 이유를 finding에 쓴다.
+1. 기업 유형 확인: `python -m advisor classify --snapshot SNAPSHOT_ID --out RUN_DIR/engine/classify.json`이 유형·분류 근거(`classification_reason`)·핵심 멀티플(`primary_multiple`)·벤치마크 기준(`benchmark_basis`)을 준다. 분류가 틀렸다고 판단하면 `--force-type`으로 다시 분류하고 이유를 finding에 쓴다(4단계 valuation에도 같은 `--force-type`을 준다).
+   `metrics.json`의 `estimates.warnings`가 있으면(엔진 EPS와 컨센서스 차이 50% 초과) PER 밴드·민감도 해석을 "잠정"으로 표시하고 `estimates.consensus_gap_pct`를 근거로 인용한다.
 2. 같은 섹터 피어 3~6개를 고른다(한국 종목은 한국 피어 우선, 티커 형식 ######.KS/KQ).
 3. 벤치마크 생성:
    - 흑자 성장주·소비재: `python -m advisor benchmark --multiple forward_per --peers A,B,C --out RUN_DIR/engine/benchmark.json`

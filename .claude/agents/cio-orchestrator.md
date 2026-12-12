@@ -46,7 +46,8 @@ model: opus
 - `applied_rules`: `decision.applied_rule` 값과 override 사유
 - `disclaimer`: 기본값 유지
 
-검증: `python -m advisor validate-report --kind final --file RUN_DIR/final.json --metrics RUN_DIR/metrics.json --metrics RUN_DIR/engine/valuation.json --metrics RUN_DIR/engine/position_size.json --metrics RUN_DIR/engine/technicals.json --metrics RUN_DIR/engine/decision.json` (없는 파일은 뺀다). `valid: true`가 될 때까지 고친다.
+검증(`/analyze-stock` 5단계와 같은 명령): `python -m advisor validate-report --kind final --file RUN_DIR/final.json --metrics RUN_DIR/metrics.json --metrics RUN_DIR/engine/valuation.json --metrics RUN_DIR/engine/dcf.json --metrics RUN_DIR/engine/sensitivity.json --metrics RUN_DIR/engine/macro.json --metrics RUN_DIR/engine/position_size.json --metrics RUN_DIR/engine/technicals.json --metrics RUN_DIR/engine/decision.json` (없는 파일은 그 `--metrics` 한 쌍만 뺀다). `valid: true`가 될 때까지 고친다.
+- `change_conditions[].metric`도 실제 경로여야 하고, 문자 임계값은 엔진이 내는 값 중 하나여야 한다(예: `valuation.price_position`은 `below_band`·`in_band`·`above_band`). 틀리면 `invalid_conditions`에 `allowed` 목록이 나온다.
 
 ## 사람이 읽는 판단표
 `RUN_DIR/final.md`에 아래 형식으로 쓴다(수치는 JSON에서 그대로 옮긴다).
