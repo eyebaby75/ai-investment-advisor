@@ -32,7 +32,7 @@ packages = ["src/advisor"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-ra --strict-markers"
+addopts = "-ra --strict-markers -m \"not live\""
 markers = ["live: calls real external APIs (excluded by default)"]
 
 [tool.coverage.run]
