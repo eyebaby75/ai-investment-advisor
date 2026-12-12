@@ -1,0 +1,146 @@
+from __future__ import annotations
+
+import io
+import json
+import zipfile
+from datetime import date
+from typing import Any
+
+import httpx
+import pytest
+
+from advisor.errors import DataUnavailableError
+from advisor.io.dart_source import DartClient, parse_corp_codes, parse_dart_list
+from advisor.io.edgar_source import EdgarClient, parse_submissions
+from advisor.io.http import get_json
+
+SUBMISSIONS: dict[str, Any] = {
+    "filings": {
+        "recent": {
+            "form": ["8-K", "4", "S-3", "424B5", "10-Q"],
+            "filingDate": ["2024-12-01", "2024-11-20", "2024-10-01", "2024-10-03", "2024-08-01"],
+            "accessionNumber": ["0001-24-1", "0001-24-2", "0001-24-3", "0001-24-4", "0001-24-5"],
+            "primaryDocument": ["a.htm", "b.xml", "c.htm", "d.htm", "e.htm"],
+            "primaryDocDescription": ["8-K", "", "S-3", "424B5", "10-Q"],
+        }
+    }
+}
+
+
+def no_sleep(_: float) -> None:
+    return None
+
+
+class TestHttp:
+    def test_retries_then_succeeds(self) -> None:
+        calls = {"n": 0}
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            calls["n"] += 1
+            return httpx.Response(429) if calls["n"] < 3 else httpx.Response(200, json={"ok": 1})
+
+        client = httpx.Client(transport=httpx.MockTransport(handler))
+        assert get_json(client, "https://x.test/a", sleep=no_sleep) == {"ok": 1}
+        assert calls["n"] == 3
+
+    def test_error_message_hides_query_secrets(self) -> None:
+        client = httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(500)))
+        with pytest.raises(DataUnavailableError) as info:
+            get_json(client, "https://x.test/a", params={"crtfc_key": "SECRET"}, sleep=no_sleep)
+        assert "SECRET" not in info.value.user_message
+
+
+class TestEdgar:
+    def test_parse_submissions_keeps_relevant_forms(self) -> None:
+        events = parse_submissions(SUBMISSIONS, cik=320193)
+        assert [e.form for e in events] == ["8-K", "424B5", "S-3", "10-Q"]
+        assert events[0].filed == date(2024, 12, 1)
+        assert events[0].url.startswith("https://www.sec.gov/Archives/edgar/data/320193/")
+
+    def test_client_sends_user_agent_and_resolves_cik(self) -> None:
+        seen: list[httpx.Request] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            seen.append(request)
+            if request.url.path.endswith("company_tickers.json"):
+                return httpx.Response(200, json={"0": {"cik_str": 320193, "ticker": "AAPL"}})
+            return httpx.Response(200, json=SUBMISSIONS)
+
+        http = httpx.Client(transport=httpx.MockTransport(handler))
+        client = EdgarClient("Tester tester@example.com", http=http, sleep=no_sleep)
+        events = client.recent_filings("aapl")
+        assert len(events) == 4
+        assert all(r.headers["User-Agent"] == "Tester tester@example.com" for r in seen)
+        assert "CIK0000320193.json" in str(seen[-1].url)
+
+    def test_unknown_ticker(self) -> None:
+        http = httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(200, json={})))
+        client = EdgarClient("Tester t@example.com", http=http, sleep=no_sleep)
+        with pytest.raises(DataUnavailableError, match="CIK"):
+            client.recent_filings("ZZZZ")
+
+
+def corp_zip() -> bytes:
+    xml = (
+        "<result><list><corp_code>00126380</corp_code><corp_name>가상전자</corp_name>"
+        "<stock_code>005930</stock_code></list><list><corp_code>00000001</corp_code>"
+        "<corp_name>비상장</corp_name><stock_code> </stock_code></list></result>"
+    )
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr("CORPCODE.xml", xml.encode("utf-8"))
+    return buffer.getvalue()
+
+
+DART_LIST = {
+    "status": "000",
+    "list": [
+        {
+            "report_nm": "주요사항보고서(유상증자결정)",
+            "rcept_dt": "20241105",
+            "rcept_no": "20241105000001",
+        },
+        {"report_nm": "분기보고서 (2024.09)", "rcept_dt": "20241114", "rcept_no": "20241114000002"},
+    ],
+}
+
+
+class TestDart:
+    def test_parse_corp_codes(self) -> None:
+        assert parse_corp_codes(corp_zip()) == {"005930": "00126380"}
+
+    def test_parse_list(self) -> None:
+        events = parse_dart_list(DART_LIST)
+        assert [e.form for e in events] == ["DART:분기보고서", "DART:유상증자"]
+        assert events[0].filed == date(2024, 11, 14)
+        assert "rcpNo=20241114000002" in events[0].url
+
+    def test_no_data_status_returns_empty(self) -> None:
+        assert parse_dart_list({"status": "013", "message": "조회된 데이타가 없습니다."}) == ()
+
+    def test_error_status_raises_without_key(self) -> None:
+        with pytest.raises(DataUnavailableError) as info:
+            parse_dart_list({"status": "010", "message": "등록되지 않은 키입니다."})
+        assert "010" in info.value.user_message
+
+    def test_client_flow(self) -> None:
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.url.path.endswith("corpCode.xml"):
+                return httpx.Response(200, content=corp_zip())
+            assert request.url.params["corp_code"] == "00126380"
+            return httpx.Response(200, content=json.dumps(DART_LIST).encode())
+
+        client = DartClient(
+            "KEY", http=httpx.Client(transport=httpx.MockTransport(handler)), sleep=no_sleep
+        )
+        events = client.recent_filings("005930.KS", start=date(2024, 1, 1), end=date(2024, 12, 31))
+        assert len(events) == 2
+
+    def test_rejects_us_ticker(self) -> None:
+        client = DartClient(
+            "KEY",
+            http=httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(200))),
+            sleep=no_sleep,
+        )
+        with pytest.raises(DataUnavailableError, match="한국"):
+            client.recent_filings("AAPL", start=date(2024, 1, 1), end=date(2024, 12, 31))
