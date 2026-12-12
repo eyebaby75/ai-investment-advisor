@@ -229,3 +229,77 @@ class TestFetch:
         code, out = run(["fetch", "--ticker", "rm -rf /"], capsys)
         assert code == 2
         assert out["error"]["code"] == "INVALID_INPUT"
+
+
+class TestAgentHelpers:
+    def test_metrics_out_writes_file(
+        self, workspace: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        code, out = run(
+            ["metrics", "--snapshot", SID, "--out", "reports/GROW/metrics.json"], capsys
+        )
+        assert code == 0
+        assert out == {"saved": "reports/GROW/metrics.json"}
+        saved = json.loads((workspace / "reports/GROW/metrics.json").read_text(encoding="utf-8"))
+        assert "cashflow" in saved
+
+    def test_metrics_out_rejects_outside_workspace(
+        self, workspace: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        code, out = run(["metrics", "--snapshot", SID, "--out", "../escape.json"], capsys)
+        assert code == 2
+        assert out["error"]["code"] == "INVALID_INPUT"
+
+    def test_benchmark_from_values(
+        self, workspace: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        code, out = run(
+            [
+                "benchmark",
+                "--multiple",
+                "forward_psr",
+                "--values",
+                "8,6,-1",
+                "--history-avg",
+                "5.5",
+                "--out",
+                "bench.json",
+            ],
+            capsys,
+        )
+        assert code == 0
+        assert out["benchmark"] == {
+            "peer_avg": 7.0,
+            "history_5y_avg": 5.5,
+            "user": None,
+            "basis": "forward",
+        }
+        assert out["peer_count"] == 2
+        assert (workspace / "bench.json").exists()
+
+    def test_benchmark_from_peers(
+        self, workspace: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        infos = {"AAA": {"forwardPE": 20.0}, "BBB": {"forwardPE": 30.0}, "CCC": {}}
+        monkeypatch.setattr(cli, "peer_info", lambda t: infos[t])
+        code, out = run(
+            ["benchmark", "--multiple", "forward_per", "--peers", "aaa,BBB,CCC"], capsys
+        )
+        assert code == 0
+        assert out["benchmark"]["peer_avg"] == 25.0
+        assert out["benchmark"]["basis"] == "forward"
+        assert out["missing_peers"] == ["CCC"]
+
+    def test_benchmark_needs_source(
+        self, workspace: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        code, out = run(["benchmark", "--multiple", "pbr"], capsys)
+        assert code == 2
+
+    def test_macro(
+        self, workspace: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(cli, "history_closes", lambda s: [float(x) for x in range(1, 300)])
+        code, out = run(["macro"], capsys)
+        assert code == 0
+        assert {i["symbol"] for i in out["indicators"]} == {"^TNX", "KRW=X", "^GSPC", "^KS11"}
