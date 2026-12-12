@@ -41,4 +41,5 @@ model: opus
  "devils_advocate": ["..."]}
 ```
 
-검증은 CIO가 `validate-report --kind committee`로 수행한다. 마지막에 각 투자자의 투표와 핵심 반론을 3줄로 반환한다(표 수 합계는 쓰지 않는다).
+검증은 CIO가 `validate-report --kind committee`로 수행한다(근거 파일: metrics.json과 engine의 valuation·dcf·sensitivity·macro·position_size·technicals).
+`key_condition`에 엔진 값을 쓸 때는 실제 값 목록을 쓴다(예: `valuation.price_position`은 below_band·in_band·above_band). 마지막에 각 투자자의 투표와 핵심 반론을 3줄로 반환한다(표 수 합계는 쓰지 않는다).

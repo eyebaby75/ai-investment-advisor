@@ -39,7 +39,7 @@ risk-forensic-analyst가 overrides 제안(`guidance_vs_consensus_pct`, `margin_o
 
 ## 4. 투자위원회
 `investment-committee`를 호출한다(TICKER, RUN_DIR). 결과 `RUN_DIR/committee.json`을
-`python -m advisor validate-report --kind committee --file RUN_DIR/committee.json --metrics RUN_DIR/metrics.json --metrics RUN_DIR/engine/valuation.json --metrics RUN_DIR/engine/position_size.json`으로 검증한다(없는 파일은 그 `--metrics` 한 쌍만 뺀다). 실패하면 `missing_refs`를 담아 위원회를 1회 다시 호출한다.
+`python -m advisor validate-report --kind committee --file RUN_DIR/committee.json --metrics RUN_DIR/metrics.json --metrics RUN_DIR/engine/valuation.json --metrics RUN_DIR/engine/dcf.json --metrics RUN_DIR/engine/sensitivity.json --metrics RUN_DIR/engine/macro.json --metrics RUN_DIR/engine/position_size.json --metrics RUN_DIR/engine/technicals.json`으로 검증한다(없는 파일은 그 `--metrics` 한 쌍만 뺀다). 실패하면 `missing_refs`를 담아 위원회를 1회 다시 호출한다.
 
 ## 5. CIO 최종 판단
 `cio-orchestrator`를 호출한다(TICKER, SNAPSHOT_ID, RUN_DIR). CIO는 `decide`로 엔진 판정을 받고

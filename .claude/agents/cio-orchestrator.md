@@ -15,7 +15,7 @@ model: opus
 ## 절차
 1. 보고서 읽기: `RUN_DIR`의 `fundamental.json`, `risk.json`, `valuation.json`, `macro_portfolio.json`, `technical.json`, `committee.json`.
 2. 위원회 보고서 검증과 집계:
-   `python -m advisor validate-report --kind committee --file RUN_DIR/committee.json --metrics RUN_DIR/metrics.json --metrics RUN_DIR/engine/valuation.json --metrics RUN_DIR/engine/position_size.json`
+   `python -m advisor validate-report --kind committee --file RUN_DIR/committee.json --metrics RUN_DIR/metrics.json --metrics RUN_DIR/engine/valuation.json --metrics RUN_DIR/engine/dcf.json --metrics RUN_DIR/engine/sensitivity.json --metrics RUN_DIR/engine/macro.json --metrics RUN_DIR/engine/position_size.json --metrics RUN_DIR/engine/technicals.json`
    `python -m advisor tally --file RUN_DIR/committee.json --out RUN_DIR/engine/tally.json` (위원회 표 수는 `tally.buy`·`tally.hold`·`tally.avoid`·`tally.majority`로 인용한다)
 3. 엔진 판정 신호: `python -m advisor signals --snapshot SNAPSHOT_ID --valuation RUN_DIR/engine/valuation.json --out RUN_DIR/engine/signals.json`
    `quality_good`, `expensive`, `cheap`, `fair_price`, `downtrend`, `price_falling`, `deteriorating`, `strong_earnings`는 엔진이 정한다(근거는 `signals.basis`).
