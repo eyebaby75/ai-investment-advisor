@@ -303,3 +303,57 @@ class TestAgentHelpers:
         code, out = run(["macro"], capsys)
         assert code == 0
         assert {i["symbol"] for i in out["indicators"]} == {"^TNX", "KRW=X", "^GSPC", "^KS11"}
+
+
+class TestEvidenceAcrossEngineOutputs:
+    def test_engine_output_saved_and_used_as_evidence(
+        self, workspace: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        bench = write(workspace / "bench.json", {"peer_avg": 25, "basis": "forward"})
+        run(["metrics", "--snapshot", SID, "--out", "run/metrics.json"], capsys)
+        code, out = run(
+            [
+                "valuation",
+                "--snapshot",
+                SID,
+                "--benchmark",
+                bench,
+                "--out",
+                "run/engine/valuation.json",
+            ],
+            capsys,
+        )
+        assert (code, out) == (0, {"saved": "run/engine/valuation.json"})
+        report = write(
+            workspace / "r.json",
+            {
+                "snapshot_id": SID,
+                "agent": "valuation",
+                "criterion": "price",
+                "score": 0,
+                "findings": [
+                    {
+                        "claim": "적용 PER 25배",
+                        "evidence_refs": ["valuation.applied_multiple"],
+                        "stance": "neutral",
+                    },
+                    {"claim": "FCF", "evidence_refs": ["cashflow.fcf"], "stance": "positive"},
+                ],
+                "metrics": {},
+            },
+        )
+        code, out = run(
+            [
+                "validate-report",
+                "--kind",
+                "analyst",
+                "--file",
+                report,
+                "--metrics",
+                "run/metrics.json",
+                "--metrics",
+                "run/engine/valuation.json",
+            ],
+            capsys,
+        )
+        assert (code, out) == (0, {"valid": True, "missing_refs": []})
