@@ -63,6 +63,25 @@ MACRO_SYMBOLS = (
     ("^GSPC", "S&P 500"),
     ("^KS11", "KOSPI"),
 )
+# --out으로 결과를 파일에 저장할 수 있는 명령 (benchmark는 자체 저장)
+SAVABLE = frozenset(
+    {
+        "fundamentals",
+        "cashflow",
+        "estimates",
+        "dilution",
+        "peakout",
+        "turnaround",
+        "technicals",
+        "metrics",
+        "valuation",
+        "dcf",
+        "sensitivity",
+        "position-size",
+        "decide",
+        "macro",
+    }
+)
 log = logging.getLogger("advisor")
 Handler = Callable[[argparse.Namespace], tuple[int, Any]]
 
@@ -153,8 +172,7 @@ def _metric(name: str) -> Handler:
 def _cmd_metrics(args: argparse.Namespace) -> tuple[int, Any]:
     snapshot = _snapshot(args)
     bundle = _metrics_bundle(snapshot, EngineConfig())
-    payload = {k: v.model_dump(mode="json") for k, v in bundle.items()}
-    return EXIT_OK, _write_out(args.out, payload) if args.out else payload
+    return EXIT_OK, {k: v.model_dump(mode="json") for k, v in bundle.items()}
 
 
 def _peer_values(tickers: list[str], key: str | None) -> tuple[list[float | None], list[str]]:
@@ -266,9 +284,22 @@ def _refs(report: BaseModel) -> list[str]:
     return []
 
 
+def _evidence_bundle(paths: list[str]) -> dict[str, Any]:
+    """metrics.json은 최상위에, 다른 엔진 출력은 파일 이름(예: valuation)을 키로 합친다."""
+    bundle: dict[str, Any] = {}
+    for raw in paths:
+        data = _read_json(raw)
+        stem = Path(raw).stem.replace("-", "_")
+        if stem == "metrics" and isinstance(data, dict):
+            bundle.update(data)
+        else:
+            bundle[stem] = data
+    return bundle
+
+
 def _cmd_validate(args: argparse.Namespace) -> tuple[int, Any]:
     report = REPORT_KINDS[args.kind].model_validate(_read_json(args.file))
-    bundle = _read_json(args.metrics) if args.metrics else None
+    bundle = _evidence_bundle(args.metrics) if args.metrics else None
     missing = [r for r in _refs(report) if bundle is not None and not resolve_ref(bundle, r)]
     return (EXIT_OK if not missing else EXIT_INVALID_REPORT), {
         "valid": not missing,
@@ -315,8 +346,7 @@ def _snapshot_commands(sub: Any, handlers: dict[str, Handler]) -> None:
         handlers[name] = _metric(name)
     _add_snapshot(sub.add_parser("technicals")).add_argument("--neckline", type=float)
     handlers["technicals"] = _metric("technicals")
-    metrics = _add_snapshot(sub.add_parser("metrics", help="스냅샷 기반 지표 전체"))
-    metrics.add_argument("--out", help="결과를 저장할 JSON 경로 (프로젝트 폴더 안)")
+    _add_snapshot(sub.add_parser("metrics", help="스냅샷 기반 지표 전체"))
     handlers["metrics"] = _cmd_metrics
     val = _add_snapshot(sub.add_parser("valuation"))
     val.add_argument("--benchmark", required=True, help="MultipleBenchmark JSON 파일")
@@ -358,7 +388,9 @@ def _decision_commands(sub: Any, handlers: dict[str, Handler]) -> None:
     vr = sub.add_parser("validate-report")
     vr.add_argument("--kind", required=True, choices=sorted(REPORT_KINDS))
     vr.add_argument("--file", required=True)
-    vr.add_argument("--metrics", help="metrics 명령 출력 JSON (근거 경로 검증용)")
+    vr.add_argument(
+        "--metrics", action="append", help="근거로 쓸 엔진 출력 JSON (여러 번 지정 가능)"
+    )
     handlers["validate-report"] = _cmd_validate
 
 
@@ -369,6 +401,9 @@ def build_parser() -> tuple[argparse.ArgumentParser, dict[str, Handler]]:
     _data_commands(sub, handlers)
     _snapshot_commands(sub, handlers)
     _decision_commands(sub, handlers)
+    for name, command in sub.choices.items():
+        if name in SAVABLE:
+            command.add_argument("--out", help="결과를 저장할 JSON 경로 (프로젝트 폴더 안)")
     return parser, handlers
 
 
@@ -389,6 +424,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         code, result = handlers[args.command](args)
+        if code == EXIT_OK and args.command in SAVABLE and args.out:
+            result = _write_out(args.out, result)
     except ValidationError as exc:
         code, result = EXIT_ERROR, _invalid(exc)
     except Exception as exc:

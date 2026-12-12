@@ -1,0 +1,24 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(python -m advisor:*)",
+      "Bash(.venv/bin/python -m advisor:*)",
+      "Bash(mkdir -p reports/:*)",
+      "Bash(pytest:*)",
+      "Edit(reports/**)",
+      "Read(reports/**)",
+      "Read(data/cache/**)",
+      "WebFetch(domain:www.sec.gov)",
+      "WebFetch(domain:dart.fss.or.kr)"
+    ],
+    "deny": [
+      "Read(./.env)",
+      "Read(./.env.*)",
+      "Bash(cat .env:*)",
+      "Bash(env:*)",
+      "Bash(printenv:*)",
+      "Bash(curl:*)",
+      "Bash(rm -rf:*)"
+    ]
+  }
+}

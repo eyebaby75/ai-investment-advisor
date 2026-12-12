@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from advisor.cli.main import build_parser
+from advisor.schemas.account import AccountProfile
 
 ROOT = Path(__file__).resolve().parents[2]
 AGENTS_DIR = ROOT / ".claude" / "agents"
@@ -113,7 +114,5 @@ def test_claude_md_states_core_rules() -> None:
 
 
 def test_example_inputs_are_valid() -> None:
-    from advisor.schemas.account import AccountProfile
-
     example = json.loads((ROOT / "examples" / "account.example.json").read_text(encoding="utf-8"))
     assert AccountProfile.model_validate(example).currency == "KRW"
