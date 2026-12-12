@@ -14,7 +14,9 @@ from advisor.schemas.market import PriceBar, PriceHistory
 
 
 @pytest.fixture(autouse=True)
-def _block_network(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+def _block_network(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[None]:
     """live 마커가 없는 테스트에서는 외부 소켓 연결을 차단한다."""
     if request.node.get_closest_marker("live"):
         yield
@@ -62,13 +64,18 @@ def make_quarter(end: date, **overrides: float | None) -> PeriodFinancials:
     return period.model_copy(update={"period_end": end, "period_type": "quarterly"})
 
 
-def make_bars(closes: list[float], volumes: list[float] | None = None,
-              start: date = date(2024, 1, 1)) -> PriceHistory:
+def make_bars(
+    closes: list[float], volumes: list[float] | None = None, start: date = date(2024, 1, 1)
+) -> PriceHistory:
     vols = volumes or [1_000_000.0] * len(closes)
     bars = tuple(
         PriceBar(
             day=start + timedelta(days=i),
-            open=c, high=c * 1.01, low=c * 0.99, close=c, volume=v,
+            open=c,
+            high=c * 1.01,
+            low=c * 0.99,
+            close=c,
+            volume=v,
         )
         for i, (c, v) in enumerate(zip(closes, vols, strict=True))
     )
@@ -79,14 +86,46 @@ def make_bars(closes: list[float], volumes: list[float] | None = None,
 def growth_company() -> FinancialSnapshot:
     """흑자 성장주: 매출 20%씩 성장, GP 마진 상승."""
     annual = (
-        make_period(2021, revenue=1000.0, gross_profit=580.0, operating_income=150.0,
-                    net_income=110.0, retained_earnings=800.0, cfo=180.0, capex=50.0),
-        make_period(2022, revenue=1200.0, gross_profit=708.0, operating_income=200.0,
-                    net_income=150.0, retained_earnings=950.0, cfo=230.0, capex=60.0),
-        make_period(2023, revenue=1440.0, gross_profit=864.0, operating_income=270.0,
-                    net_income=205.0, retained_earnings=1155.0, cfo=300.0, capex=70.0),
-        make_period(2024, revenue=1728.0, gross_profit=1054.0, operating_income=360.0,
-                    net_income=275.0, retained_earnings=1430.0, cfo=390.0, capex=80.0),
+        make_period(
+            2021,
+            revenue=1000.0,
+            gross_profit=580.0,
+            operating_income=150.0,
+            net_income=110.0,
+            retained_earnings=800.0,
+            cfo=180.0,
+            capex=50.0,
+        ),
+        make_period(
+            2022,
+            revenue=1200.0,
+            gross_profit=708.0,
+            operating_income=200.0,
+            net_income=150.0,
+            retained_earnings=950.0,
+            cfo=230.0,
+            capex=60.0,
+        ),
+        make_period(
+            2023,
+            revenue=1440.0,
+            gross_profit=864.0,
+            operating_income=270.0,
+            net_income=205.0,
+            retained_earnings=1155.0,
+            cfo=300.0,
+            capex=70.0,
+        ),
+        make_period(
+            2024,
+            revenue=1728.0,
+            gross_profit=1054.0,
+            operating_income=360.0,
+            net_income=275.0,
+            retained_earnings=1430.0,
+            cfo=390.0,
+            capex=80.0,
+        ),
     )
     return FinancialSnapshot(
         snapshot_id="a" * 16,
@@ -108,15 +147,40 @@ def growth_company() -> FinancialSnapshot:
 def burning_biotech() -> FinancialSnapshot:
     """적자 바이오: 분기 FCF -30, 현금 270 → 런웨이 27개월."""
     quarters = tuple(
-        make_quarter(d, revenue=10.0, gross_profit=5.0, operating_income=-35.0, net_income=-35.0,
-                     cfo=-25.0, capex=5.0, cash_and_equivalents=270.0, inventory=None)
+        make_quarter(
+            d,
+            revenue=10.0,
+            gross_profit=5.0,
+            operating_income=-35.0,
+            net_income=-35.0,
+            cfo=-25.0,
+            capex=5.0,
+            cash_and_equivalents=270.0,
+            inventory=None,
+        )
         for d in (date(2024, 3, 31), date(2024, 6, 30), date(2024, 9, 30), date(2024, 12, 31))
     )
     annual = (
-        make_period(2023, revenue=30.0, gross_profit=15.0, operating_income=-150.0,
-                    net_income=-150.0, cfo=-110.0, capex=20.0, cash_and_equivalents=400.0),
-        make_period(2024, revenue=40.0, gross_profit=20.0, operating_income=-140.0,
-                    net_income=-140.0, cfo=-100.0, capex=20.0, cash_and_equivalents=270.0),
+        make_period(
+            2023,
+            revenue=30.0,
+            gross_profit=15.0,
+            operating_income=-150.0,
+            net_income=-150.0,
+            cfo=-110.0,
+            capex=20.0,
+            cash_and_equivalents=400.0,
+        ),
+        make_period(
+            2024,
+            revenue=40.0,
+            gross_profit=20.0,
+            operating_income=-140.0,
+            net_income=-140.0,
+            cfo=-100.0,
+            capex=20.0,
+            cash_and_equivalents=270.0,
+        ),
     )
     return FinancialSnapshot(
         snapshot_id="b" * 16,

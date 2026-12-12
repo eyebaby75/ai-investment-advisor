@@ -26,10 +26,16 @@ CRITERIA = ("outlook", "price", "risk", "chart", "account")
 
 
 class TestTicker:
-    @pytest.mark.parametrize(("raw", "expected"), [
-        ("aapl", "AAPL"), (" msft ", "MSFT"), ("BRK.B", "BRK.B"),
-        ("005930.KS", "005930.KS"), ("035720.kq", "035720.KQ"),
-    ])
+    @pytest.mark.parametrize(
+        ("raw", "expected"),
+        [
+            ("aapl", "AAPL"),
+            (" msft ", "MSFT"),
+            ("BRK.B", "BRK.B"),
+            ("005930.KS", "005930.KS"),
+            ("035720.kq", "035720.KQ"),
+        ],
+    )
     def test_accepts_us_and_kr_tickers(self, raw: str, expected: str) -> None:
         # Arrange / Act
         holding = Holding(ticker=raw, market_value=Decimal("1000"), category="blue_chip")
@@ -41,9 +47,14 @@ class TestTicker:
         with pytest.raises(ValidationError):
             Holding(ticker=raw, market_value=Decimal("1000"), category="blue_chip")
 
-    @pytest.mark.parametrize(("ticker", "market"), [
-        ("AAPL", "US"), ("005930.KS", "KR"), ("035720.KQ", "KR"),
-    ])
+    @pytest.mark.parametrize(
+        ("ticker", "market"),
+        [
+            ("AAPL", "US"),
+            ("005930.KS", "KR"),
+            ("035720.KQ", "KR"),
+        ],
+    )
     def test_market_of(self, ticker: str, market: str) -> None:
         assert market_of(ticker) == market
 
@@ -129,7 +140,9 @@ def _report(**overrides: object) -> AnalystReport:
         "agent": "fundamental",
         "criterion": "outlook",
         "score": 1,
-        "findings": (Finding(claim="FCF 증가", evidence_refs=("cashflow.fcf",), stance="positive"),),
+        "findings": (
+            Finding(claim="FCF 증가", evidence_refs=("cashflow.fcf",), stance="positive"),
+        ),
         "red_flags": (),
         "metrics": {"cashflow": {"fcf": [1, 2]}},
     }
@@ -170,8 +183,12 @@ class TestReports:
             decision="hold",
             allowed_amount=Decimal("0"),
             change_conditions=(
-                ChangeCondition(metric="technicals.daily_trend", operator="==",
-                                threshold="up", then_decision="buy"),
+                ChangeCondition(
+                    metric="technicals.daily_trend",
+                    operator="==",
+                    threshold="up",
+                    then_decision="buy",
+                ),
             ),
             applied_rules=("rule_1",),
         )
