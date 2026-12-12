@@ -22,6 +22,7 @@ from advisor.engine import (
     dilution,
     estimates,
     fundamentals,
+    market_context,
     peakout,
     position_sizing,
     sensitivity,
@@ -49,6 +50,19 @@ REPORT_KINDS: dict[str, type[BaseModel]] = {
     "committee": CommitteeReport,
     "final": FinalDecision,
 }
+# 피어 멀티플: yfinance info 키와 기준. forward_psr은 yfinance가 주지 않아 --values로 입력
+PEER_KEYS: dict[str, tuple[str | None, str]] = {
+    "forward_per": ("forwardPE", "forward"),
+    "forward_psr": (None, "forward"),
+    "pbr": ("priceToBook", "trailing"),
+    "ev_ebitda": ("enterpriseToEbitda", "trailing"),
+}
+MACRO_SYMBOLS = (
+    ("^TNX", "미국 10년물 국채금리(%)"),
+    ("KRW=X", "USD/KRW 환율"),
+    ("^GSPC", "S&P 500"),
+    ("^KS11", "KOSPI"),
+)
 log = logging.getLogger("advisor")
 Handler = Callable[[argparse.Namespace], tuple[int, Any]]
 
@@ -59,6 +73,31 @@ def utc_now() -> datetime:
 
 def make_provider(ticker: str) -> MarketDataProvider:
     return YFinanceProvider(ticker)
+
+
+def peer_info(ticker: str) -> dict[str, Any]:
+    return YFinanceProvider(ticker).info()
+
+
+def history_closes(symbol: str) -> list[float]:
+    frame = YFinanceProvider(symbol).history()
+    return [float(v) for v in frame["Close"].dropna()] if not frame.empty else []
+
+
+def _safe_out(raw: str) -> Path:
+    """출력 파일도 작업 폴더 안으로 제한한다."""
+    root = Path.cwd().resolve()
+    path = (root / raw).resolve()
+    if not path.is_relative_to(root):
+        raise InvalidInputError("출력 경로는 프로젝트 폴더 안이어야 합니다")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def _write_out(raw: str, payload: Any) -> dict[str, str]:
+    path = _safe_out(raw)
+    path.write_text(_to_json(payload), encoding="utf-8")
+    return {"saved": path.relative_to(Path.cwd().resolve()).as_posix()}
 
 
 def _safe_path(raw: str) -> Path:
@@ -114,7 +153,52 @@ def _metric(name: str) -> Handler:
 def _cmd_metrics(args: argparse.Namespace) -> tuple[int, Any]:
     snapshot = _snapshot(args)
     bundle = _metrics_bundle(snapshot, EngineConfig())
-    return EXIT_OK, {k: v.model_dump(mode="json") for k, v in bundle.items()}
+    payload = {k: v.model_dump(mode="json") for k, v in bundle.items()}
+    return EXIT_OK, _write_out(args.out, payload) if args.out else payload
+
+
+def _peer_values(tickers: list[str], key: str | None) -> tuple[list[float | None], list[str]]:
+    if key is None:
+        raise InvalidInputError(
+            "이 멀티플은 --peers 자동 조회를 지원하지 않습니다. --values를 쓰세요"
+        )
+    values: list[float | None] = []
+    for ticker in tickers:
+        raw = peer_info(ticker).get(key)
+        values.append(float(raw) if isinstance(raw, int | float) else None)
+    missing = [t for t, v in zip(tickers, values, strict=True) if v is None]
+    return values, missing
+
+
+def _cmd_benchmark(args: argparse.Namespace) -> tuple[int, Any]:
+    key, basis = PEER_KEYS[args.multiple]
+    tickers = (
+        [TypeAdapter(Ticker).validate_python(t) for t in args.peers.split(",")]
+        if args.peers
+        else []
+    )
+    values, missing = _peer_values(tickers, key) if tickers else ([], [])
+    if args.values:
+        values += [float(v) for v in args.values.split(",")]
+    peer_avg, count = market_context.average_multiple(values) if values else (None, 0)
+    bench = valuation.MultipleBenchmark(
+        peer_avg=peer_avg, history_5y_avg=args.history_avg, basis=basis
+    )
+    result = {
+        "benchmark": bench.model_dump(mode="json"),
+        "peer_count": count,
+        "missing_peers": missing,
+    }
+    if args.out:
+        _write_out(args.out, bench)
+    return EXIT_OK, result
+
+
+def _cmd_macro(_: argparse.Namespace) -> tuple[int, Any]:
+    indicators = [
+        market_context.macro_indicator(s, label, history_closes(s)) for s, label in MACRO_SYMBOLS
+    ]
+    return EXIT_OK, {"indicators": [i.model_dump(mode="json") for i in indicators]}
 
 
 def _cmd_valuation(args: argparse.Namespace) -> tuple[int, Any]:
@@ -225,22 +309,14 @@ def _add_snapshot(parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
     return parser
 
 
-def build_parser() -> tuple[argparse.ArgumentParser, dict[str, Handler]]:
-    parser = argparse.ArgumentParser(prog="advisor", description="결정론적 투자 계산 엔진")
-    sub = parser.add_subparsers(dest="command", required=True)
-    handlers: dict[str, Handler] = {}
-    fetch = sub.add_parser("fetch", help="데이터를 받아 스냅샷으로 저장")
-    fetch.add_argument("--ticker", required=True)
-    fetch.add_argument("--overrides", help="EstimateSet 필드(가이던스 등) JSON 파일")
-    fetch.add_argument("--no-filings", action="store_true")
-    fetch.add_argument("--no-fx", action="store_true")
-    handlers["fetch"] = _cmd_fetch
+def _snapshot_commands(sub: Any, handlers: dict[str, Handler]) -> None:
     for name in ("fundamentals", "cashflow", "estimates", "dilution", "peakout", "turnaround"):
         _add_snapshot(sub.add_parser(name))
         handlers[name] = _metric(name)
     _add_snapshot(sub.add_parser("technicals")).add_argument("--neckline", type=float)
     handlers["technicals"] = _metric("technicals")
-    _add_snapshot(sub.add_parser("metrics", help="스냅샷 기반 지표 전체"))
+    metrics = _add_snapshot(sub.add_parser("metrics", help="스냅샷 기반 지표 전체"))
+    metrics.add_argument("--out", help="결과를 저장할 JSON 경로 (프로젝트 폴더 안)")
     handlers["metrics"] = _cmd_metrics
     val = _add_snapshot(sub.add_parser("valuation"))
     val.add_argument("--benchmark", required=True, help="MultipleBenchmark JSON 파일")
@@ -250,6 +326,27 @@ def build_parser() -> tuple[argparse.ArgumentParser, dict[str, Handler]]:
     handlers["dcf"] = _cmd_dcf
     _add_snapshot(sub.add_parser("sensitivity")).add_argument("--per", type=float, required=True)
     handlers["sensitivity"] = _cmd_sensitivity
+
+
+def _data_commands(sub: Any, handlers: dict[str, Handler]) -> None:
+    fetch = sub.add_parser("fetch", help="데이터를 받아 스냅샷으로 저장")
+    fetch.add_argument("--ticker", required=True)
+    fetch.add_argument("--overrides", help="EstimateSet 필드(가이던스 등) JSON 파일")
+    fetch.add_argument("--no-filings", action="store_true")
+    fetch.add_argument("--no-fx", action="store_true")
+    handlers["fetch"] = _cmd_fetch
+    bench = sub.add_parser("benchmark", help="피어 멀티플 평균으로 MultipleBenchmark 생성")
+    bench.add_argument("--multiple", required=True, choices=sorted(PEER_KEYS))
+    bench.add_argument("--peers", help="같은 섹터 피어 티커, 쉼표 구분")
+    bench.add_argument("--values", help="출처에서 확인한 피어 멀티플 값, 쉼표 구분")
+    bench.add_argument("--history-avg", type=float, help="출처에서 확인한 과거 5년 평균")
+    bench.add_argument("--out")
+    handlers["benchmark"] = _cmd_benchmark
+    sub.add_parser("macro", help="금리·환율·지수 변화율")
+    handlers["macro"] = _cmd_macro
+
+
+def _decision_commands(sub: Any, handlers: dict[str, Handler]) -> None:
     pos = sub.add_parser("position-size")
     pos.add_argument("--account", required=True)
     pos.add_argument("--ticker", required=True)
@@ -263,6 +360,15 @@ def build_parser() -> tuple[argparse.ArgumentParser, dict[str, Handler]]:
     vr.add_argument("--file", required=True)
     vr.add_argument("--metrics", help="metrics 명령 출력 JSON (근거 경로 검증용)")
     handlers["validate-report"] = _cmd_validate
+
+
+def build_parser() -> tuple[argparse.ArgumentParser, dict[str, Handler]]:
+    parser = argparse.ArgumentParser(prog="advisor", description="결정론적 투자 계산 엔진")
+    sub = parser.add_subparsers(dest="command", required=True)
+    handlers: dict[str, Handler] = {}
+    _data_commands(sub, handlers)
+    _snapshot_commands(sub, handlers)
+    _decision_commands(sub, handlers)
     return parser, handlers
 
 

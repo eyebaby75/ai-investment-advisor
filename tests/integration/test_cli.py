@@ -293,7 +293,7 @@ class TestAgentHelpers:
     def test_benchmark_needs_source(
         self, workspace: Path, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        code, out = run(["benchmark", "--multiple", "pbr"], capsys)
+        code, _ = run(["benchmark", "--multiple", "pbr"], capsys)
         assert code == 2
 
     def test_macro(
