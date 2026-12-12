@@ -1,0 +1,11 @@
+{
+  "currency": "KRW",
+  "total_assets": "100000000",
+  "cash": "30000000",
+  "max_tolerable_loss_pct": 0.10,
+  "holdings": [
+    {"ticker": "005930.KS", "market_value": "25000000", "category": "blue_chip"},
+    {"ticker": "SPY", "market_value": "30000000", "category": "index_etf"},
+    {"ticker": "MSFT", "market_value": "15000000", "category": "blue_chip"}
+  ]
+}
