@@ -357,3 +357,198 @@ class TestEvidenceAcrossEngineOutputs:
             capsys,
         )
         assert (code, out) == (0, {"valid": True, "missing_refs": []})
+
+
+def final_report(conditions: list[dict[str, object]]) -> dict[str, object]:
+    criteria = ("outlook", "price", "risk", "chart", "account")
+    return {
+        "ticker": "AAPL",
+        "snapshot_id": SID,
+        "rows": [
+            {"criterion": c, "summary": "s", "evidence_refs": ["cashflow.fcf"]} for c in criteria
+        ],
+        "decision": "hold",
+        "allowed_amount": "0",
+        "change_conditions": conditions,
+    }
+
+
+class TestFinalValidation:
+    """판단을 바꿀 조건도 실제 지표 경로·값이어야 한다."""
+
+    def _validate(self, workspace: Path, capsys: pytest.CaptureFixture[str], report: str) -> Any:
+        bench = write(workspace / "bench.json", {"peer_avg": 25, "basis": "forward"})
+        run(["metrics", "--snapshot", SID, "--out", "run/metrics.json"], capsys)
+        run(
+            [
+                "valuation",
+                "--snapshot",
+                SID,
+                "--benchmark",
+                bench,
+                "--out",
+                "run/engine/valuation.json",
+            ],
+            capsys,
+        )
+        return run(
+            [
+                "validate-report",
+                "--kind",
+                "final",
+                "--file",
+                report,
+                "--metrics",
+                "run/metrics.json",
+                "--metrics",
+                "run/engine/valuation.json",
+            ],
+            capsys,
+        )
+
+    def test_known_metric_and_value_pass(
+        self, workspace: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        # Arrange
+        condition = {
+            "metric": "valuation.price_position",
+            "operator": "==",
+            "threshold": "in_band",
+            "then_decision": "buy",
+        }
+        report = write(workspace / "f.json", final_report([condition]))
+
+        # Act
+        code, out = self._validate(workspace, capsys, report)
+
+        # Assert
+        assert (code, out["valid"], out["invalid_conditions"]) == (0, True, [])
+
+    def test_unknown_enum_value_fails(
+        self, workspace: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        # Arrange
+        condition = {
+            "metric": "valuation.price_position",
+            "operator": "==",
+            "threshold": "within_band",
+            "then_decision": "buy",
+        }
+        report = write(workspace / "f.json", final_report([condition]))
+
+        # Act
+        code, out = self._validate(workspace, capsys, report)
+
+        # Assert
+        assert code != 0
+        assert out["valid"] is False
+        assert out["invalid_conditions"][0]["metric"] == "valuation.price_position"
+        assert "in_band" in out["invalid_conditions"][0]["allowed"]
+
+    def test_unknown_metric_path_fails(
+        self, workspace: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        # Arrange
+        condition = {
+            "metric": "valuation.no_such_field",
+            "operator": ">",
+            "threshold": 1.0,
+            "then_decision": "buy",
+        }
+        report = write(workspace / "f.json", final_report([condition]))
+
+        # Act
+        code, out = self._validate(workspace, capsys, report)
+
+        # Assert
+        assert code != 0
+        assert out["invalid_conditions"][0]["metric"] == "valuation.no_such_field"
+
+    def test_numeric_threshold_on_text_metric_fails(
+        self, workspace: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        # Arrange
+        condition = {
+            "metric": "valuation.price_position",
+            "operator": ">",
+            "threshold": 3.0,
+            "then_decision": "buy",
+        }
+        report = write(workspace / "f.json", final_report([condition]))
+
+        # Act
+        code, out = self._validate(workspace, capsys, report)
+
+        # Assert
+        assert code != 0
+        assert "숫자 임계값" in out["invalid_conditions"][0]["reason"]
+
+
+class TestEvidenceMerge:
+    def test_same_stem_is_merged_not_overwritten(
+        self, workspace: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        # Arrange: metrics.json에 technicals가 있고, 넥라인을 넣은 technicals.json이 따로 있다
+        run(["metrics", "--snapshot", SID, "--out", "run/metrics.json"], capsys)
+        (workspace / "run" / "engine").mkdir(parents=True)
+        write(workspace / "run" / "engine" / "technicals.json", {"neckline_breakout": {"x": 1}})
+        report = write(
+            workspace / "r.json",
+            {
+                "snapshot_id": SID,
+                "agent": "technical",
+                "criterion": "chart",
+                "score": 0,
+                "findings": [
+                    {
+                        "claim": "일봉 추세",
+                        "evidence_refs": [
+                            "technicals.daily_trend",
+                            "technicals.neckline_breakout.x",
+                        ],
+                        "stance": "neutral",
+                    }
+                ],
+                "metrics": {},
+            },
+        )
+
+        # Act
+        code, out = run(
+            [
+                "validate-report",
+                "--kind",
+                "analyst",
+                "--file",
+                report,
+                "--metrics",
+                "run/metrics.json",
+                "--metrics",
+                "run/engine/technicals.json",
+            ],
+            capsys,
+        )
+
+        # Assert
+        assert (code, out) == (0, {"valid": True, "missing_refs": []})
+
+
+class TestClassify:
+    def test_classify_without_benchmark(
+        self, workspace: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        # Act
+        code, out = run(["classify", "--snapshot", SID], capsys)
+
+        # Assert
+        assert code == 0
+        assert set(out) == {
+            "company_type",
+            "classification_reason",
+            "primary_multiple",
+            "benchmark_basis",
+        }
+
+    def test_classify_force_type(self, workspace: Path, capsys: pytest.CaptureFixture[str]) -> None:
+        code, out = run(["classify", "--snapshot", SID, "--force-type", "financial"], capsys)
+        assert (code, out["company_type"], out["primary_multiple"]) == (0, "financial", "pbr")

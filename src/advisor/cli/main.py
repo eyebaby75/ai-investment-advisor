@@ -14,6 +14,7 @@ from typing import Any
 
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
+from advisor.cli.evidence import condition_problems, deep_merge, resolve_ref
 from advisor.config import EngineConfig, Settings
 from advisor.engine import (
     cashflow,
@@ -74,6 +75,7 @@ SAVABLE = frozenset(
         "turnaround",
         "technicals",
         "metrics",
+        "classify",
         "valuation",
         "dcf",
         "sensitivity",
@@ -219,6 +221,21 @@ def _cmd_macro(_: argparse.Namespace) -> tuple[int, Any]:
     return EXIT_OK, {"indicators": [i.model_dump(mode="json") for i in indicators]}
 
 
+def _cmd_classify(args: argparse.Namespace) -> tuple[int, Any]:
+    snapshot = _snapshot(args)
+    last = snapshot.latest_annual
+    if last is None:
+        raise InvalidInputError("기업 유형 분류에는 연간 재무제표가 필요합니다")
+    kind, reason = valuation.classify_company(snapshot.sector, last.net_income, args.force_type)
+    name, basis = valuation.PRIMARY[kind]
+    return EXIT_OK, {
+        "company_type": kind,
+        "classification_reason": reason,
+        "primary_multiple": name,
+        "benchmark_basis": basis,
+    }
+
+
 def _cmd_valuation(args: argparse.Namespace) -> tuple[int, Any]:
     snapshot, config = _snapshot(args), EngineConfig()
     bench = valuation.MultipleBenchmark.model_validate(_read_json(args.benchmark))
@@ -263,19 +280,6 @@ def _cmd_decide(args: argparse.Namespace) -> tuple[int, Any]:
     return EXIT_OK, decision_rules.decide(payload.get("scores", {}), conflict, allowed)
 
 
-def resolve_ref(bundle: Any, ref: str) -> bool:
-    """'cashflow.fcf.3' 같은 근거 경로가 지표 묶음 안에 실제로 있는지 확인한다."""
-    node = bundle
-    for part in ref.split("."):
-        if isinstance(node, dict) and part in node:
-            node = node[part]
-        elif isinstance(node, list) and part.isdigit() and int(part) < len(node):
-            node = node[int(part)]
-        else:
-            return False
-    return True
-
-
 def _refs(report: BaseModel) -> list[str]:
     if isinstance(report, AnalystReport):
         return [r for f in report.findings for r in f.evidence_refs]
@@ -285,15 +289,16 @@ def _refs(report: BaseModel) -> list[str]:
 
 
 def _evidence_bundle(paths: list[str]) -> dict[str, Any]:
-    """metrics.json은 최상위에, 다른 엔진 출력은 파일 이름(예: valuation)을 키로 합친다."""
+    """metrics.json은 최상위에, 다른 엔진 출력은 파일 이름(예: valuation)을 키로 합친다.
+
+    같은 키(예: metrics.json의 technicals와 engine/technicals.json)는 덮어쓰지 않고 합친다.
+    """
     bundle: dict[str, Any] = {}
     for raw in paths:
         data = _read_json(raw)
         stem = Path(raw).stem.replace("-", "_")
-        if stem == "metrics" and isinstance(data, dict):
-            bundle.update(data)
-        else:
-            bundle[stem] = data
+        layer = data if stem == "metrics" and isinstance(data, dict) else {stem: data}
+        bundle = deep_merge(bundle, layer)
     return bundle
 
 
@@ -301,10 +306,11 @@ def _cmd_validate(args: argparse.Namespace) -> tuple[int, Any]:
     report = REPORT_KINDS[args.kind].model_validate(_read_json(args.file))
     bundle = _evidence_bundle(args.metrics) if args.metrics else None
     missing = [r for r in _refs(report) if bundle is not None and not resolve_ref(bundle, r)]
-    return (EXIT_OK if not missing else EXIT_INVALID_REPORT), {
-        "valid": not missing,
-        "missing_refs": missing,
-    }
+    result: dict[str, Any] = {"valid": not missing, "missing_refs": missing}
+    if isinstance(report, FinalDecision) and bundle is not None:
+        problems = condition_problems(bundle, report.change_conditions)
+        result = {**result, "valid": not missing and not problems, "invalid_conditions": problems}
+    return (EXIT_OK if result["valid"] else EXIT_INVALID_REPORT), result
 
 
 def _filings(ticker: str, settings: Settings) -> tuple[Any, ...]:
@@ -348,6 +354,11 @@ def _snapshot_commands(sub: Any, handlers: dict[str, Handler]) -> None:
     handlers["technicals"] = _metric("technicals")
     _add_snapshot(sub.add_parser("metrics", help="스냅샷 기반 지표 전체"))
     handlers["metrics"] = _cmd_metrics
+    cls = _add_snapshot(
+        sub.add_parser("classify", help="기업 유형과 핵심 멀티플 (벤치마크 불필요)")
+    )
+    cls.add_argument("--force-type", choices=sorted(valuation.PRIMARY))
+    handlers["classify"] = _cmd_classify
     val = _add_snapshot(sub.add_parser("valuation"))
     val.add_argument("--benchmark", required=True, help="MultipleBenchmark JSON 파일")
     val.add_argument("--force-type", choices=sorted(valuation.PRIMARY))
