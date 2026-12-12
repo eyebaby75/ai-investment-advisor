@@ -163,3 +163,26 @@ class TestValuationWarnings:
         result = value_company(growth_company, estimate, bench)
         assert result.upside_mid_pct < 100
         assert result.warnings == ()
+
+
+class TestNormalizedValue:
+    def test_per_company_reports_normalized_fair_value(
+        self, growth_company: FinancialSnapshot
+    ) -> None:
+        # Arrange
+        estimate = estimate_earnings(growth_company, EngineConfig())
+        bench = MultipleBenchmark(user=20.0, basis="forward")
+
+        # Act
+        result = value_company(growth_company, estimate, bench)
+
+        # Assert
+        assert estimate.normalized is not None
+        assert result.normalized_fair_value == pytest.approx(estimate.normalized.forward_eps * 20)
+
+    def test_psr_company_has_no_normalized_value(self, burning_biotech: FinancialSnapshot) -> None:
+        estimate = estimate_earnings(burning_biotech, EngineConfig())
+        result = value_company(
+            burning_biotech, estimate, MultipleBenchmark(peer_avg=8.0, basis="forward")
+        )
+        assert result.normalized_fair_value is None

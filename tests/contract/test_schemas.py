@@ -161,19 +161,39 @@ class TestReports:
 
     def test_committee_requires_all_six_unique_investors(self) -> None:
         votes = tuple(
-            CommitteeVote(investor=i, vote="hold", rationale="r", key_condition="c")
+            CommitteeVote(
+                investor=i,
+                vote="hold",
+                rationale="r",
+                key_condition="c",
+                evidence_refs=("cashflow.fcf",),
+            )
             for i in INVESTORS[:5]
         )
         with pytest.raises(ValidationError, match="six"):
-            CommitteeReport(votes=votes, devils_advocate=("반론",))
+            CommitteeReport(
+                ticker="AAPL", snapshot_id="a" * 16, votes=votes, devils_advocate=("반론",)
+            )
 
     def test_committee_accepts_six(self) -> None:
         votes = tuple(
-            CommitteeVote(investor=i, vote="hold", rationale="r", key_condition="c")
+            CommitteeVote(
+                investor=i,
+                vote="hold",
+                rationale="r",
+                key_condition="c",
+                evidence_refs=("cashflow.fcf",),
+            )
             for i in INVESTORS
         )
-        report = CommitteeReport(votes=votes, devils_advocate=("반론",))
+        report = CommitteeReport(
+            ticker="AAPL", snapshot_id="a" * 16, votes=votes, devils_advocate=("반론",)
+        )
         assert report.tally() == {"buy": 0, "hold": 6, "avoid": 0}
+
+    def test_committee_vote_needs_evidence_refs(self) -> None:
+        with pytest.raises(ValidationError):
+            CommitteeVote(investor="buffett", vote="buy", rationale="r", key_condition="c")
 
     def _decision(self, rows: tuple[DecisionRow, ...]) -> FinalDecision:
         return FinalDecision(

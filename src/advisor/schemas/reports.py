@@ -38,10 +38,13 @@ class CommitteeVote(FrozenModel):
     vote: Literal["buy", "hold", "avoid"]
     rationale: Annotated[str, Field(min_length=1, max_length=2000)]
     key_condition: Annotated[str, Field(min_length=1, max_length=500)]
+    evidence_refs: EvidenceRefs
 
 
 class CommitteeReport(FrozenModel):
     schema_version: Literal["1.0"] = "1.0"
+    ticker: Ticker
+    snapshot_id: SnapshotId
     votes: tuple[CommitteeVote, ...]
     devils_advocate: Annotated[tuple[str, ...], Field(min_length=1)]
 
@@ -56,6 +59,11 @@ class CommitteeReport(FrozenModel):
         counts = Counter(v.vote for v in self.votes)
         return {k: counts.get(k, 0) for k in ("buy", "hold", "avoid")}
 
+    def majority(self) -> str | None:
+        """가장 많은 표. 동률이면 None."""
+        ranked = sorted(self.tally().items(), key=lambda kv: kv[1], reverse=True)
+        return None if ranked[0][1] == ranked[1][1] else ranked[0][0]
+
 
 class DecisionRow(FrozenModel):
     criterion: Criterion
@@ -63,13 +71,22 @@ class DecisionRow(FrozenModel):
     evidence_refs: EvidenceRefs
 
 
-class ChangeCondition(FrozenModel):
-    """판단을 바꿀 객관적 조건: 지표 경로, 비교 연산자, 임계값."""
+class Clause(FrozenModel):
+    """지표 경로, 비교 연산자, 임계값 하나."""
 
     metric: Annotated[str, Field(min_length=1, max_length=200)]
     operator: Literal[">", ">=", "<", "<=", "==", "crosses_above", "crosses_below"]
     threshold: bool | float | str
+
+
+class ChangeCondition(Clause):
+    """판단을 바꿀 객관적 조건. all_of가 있으면 본 조건과 모두 충족해야 한다(AND)."""
+
     then_decision: Decision
+    all_of: Annotated[tuple[Clause, ...], Field(max_length=4)] = ()
+
+    def clauses(self) -> tuple[Clause, ...]:
+        return (self, *self.all_of)
 
 
 class FinalDecision(FrozenModel):

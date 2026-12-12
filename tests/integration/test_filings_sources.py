@@ -11,7 +11,13 @@ import httpx
 import pytest
 
 from advisor.errors import DataUnavailableError
-from advisor.io.dart_source import MAX_DART_PAGES, DartClient, parse_corp_codes, parse_dart_list
+from advisor.io.dart_source import (
+    MAX_DART_PAGES,
+    DartClient,
+    parse_corp_codes,
+    parse_dart_list,
+    parse_share_count,
+)
 from advisor.io.edgar_source import EdgarClient, parse_submissions
 from advisor.io.http import get_json
 
@@ -249,3 +255,65 @@ class TestDartPaging:
 
         # Assert
         assert len(events) == 1
+
+
+def share_payload() -> dict[str, object]:
+    def row(se: str, issued: str, treasury: str, outstanding: str) -> dict[str, str]:
+        return {
+            "se": se,
+            "istc_totqy": issued,
+            "tesstk_co": treasury,
+            "distb_stock_co": outstanding,
+        }
+
+    return {
+        "status": "000",
+        "list": [
+            row("보통주", "5,919,637,922", "210,000,000", "5,709,637,922"),
+            row("우선주", "815,974,664", "-", "815,974,664"),
+            row("합계", "6,735,612,586", "210,000,000", "6,525,612,586"),
+        ],
+    }
+
+
+class TestDartShareCount:
+    """OpenDART 주식총수 현황(stockTotqySttus)으로 보통주·우선주를 직접 받는다."""
+
+    def test_parse_common_and_preferred(self) -> None:
+        # Act
+        count = parse_share_count(share_payload(), 2026, "11014")
+
+        # Assert
+        assert count is not None
+        assert count.common_outstanding == 5_709_637_922
+        assert count.preferred_outstanding == 815_974_664
+        assert count.common_treasury == 210_000_000
+        assert (count.year, count.report_code) == (2026, "11014")
+
+    def test_no_data_returns_none(self) -> None:
+        assert parse_share_count({"status": "013"}, 2026, "11014") is None
+
+    def test_client_falls_back_to_older_reports(self) -> None:
+        # Arrange: 3분기·반기 보고서는 아직 없고 1분기 보고서만 있다
+        asked: list[tuple[str, str]] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.url.path.endswith("corpCode.xml"):
+                return httpx.Response(200, content=corp_zip())
+            key = (request.url.params["bsns_year"], request.url.params["reprt_code"])
+            asked.append(key)
+            if key == ("2026", "11013"):
+                return httpx.Response(200, json=share_payload())
+            return httpx.Response(200, json={"status": "013", "message": "없음"})
+
+        client = DartClient(
+            "KEY", http=httpx.Client(transport=httpx.MockTransport(handler)), sleep=no_sleep
+        )
+
+        # Act
+        count = client.share_count("005930.KS", today=date(2026, 12, 12))
+
+        # Assert
+        assert asked == [("2026", "11014"), ("2026", "11012"), ("2026", "11013")]
+        assert count is not None
+        assert count.report_code == "11013"

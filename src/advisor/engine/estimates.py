@@ -9,7 +9,7 @@ from pydantic import Field
 
 from advisor.config import EngineConfig
 from advisor.engine.fundamentals import growth_series
-from advisor.schemas.common import SCENARIOS, FrozenModel, Scenario
+from advisor.schemas.common import SCENARIOS, FrozenModel, Scenario, market_of
 from advisor.schemas.financials import FinancialSnapshot, PeriodFinancials
 from advisor.schemas.metrics import EarningsEstimate, ScenarioEstimate
 
@@ -18,6 +18,8 @@ TTM_QUARTERS = 4
 TTM_MAX_SPAN_DAYS = 300  # 연속 4개 분기의 첫·마지막 분기말 간격 (정상 약 273일)
 FLOW_FIELDS = ("revenue", "gross_profit", "operating_income", "sga", "rnd", "net_income")
 BasePeriod = Literal["annual", "ttm"]
+NORMALIZE_YEARS = 5  # 정규화 마진에 쓰는 최근 연도 수 (경기 한 사이클)
+NORMALIZE_MIN_YEARS = 3
 
 
 class EstimateInputs(FrozenModel):
@@ -99,6 +101,7 @@ def build_default_inputs(
         "base": 0.0,
         "bear": -config.scenario_growth_delta,
     }
+    shares = snapshot.share_count.total_outstanding if snapshot.share_count else last.shares_diluted
     result: dict[Scenario, EstimateInputs] = {}
     for name in SCENARIOS:
         revenue = last.revenue * (1 + growth + deltas[name])
@@ -106,10 +109,20 @@ def build_default_inputs(
             revenue=revenue,
             gross_margin=margin,
             opex=revenue * opex_ratio,
-            tax_rate=config.default_tax_rate,
-            diluted_shares=last.shares_diluted,
+            tax_rate=config.tax_rate_for(market_of(snapshot.ticker)),
+            diluted_shares=shares,
         )
     return result
+
+
+def normalized_inputs(snapshot: FinancialSnapshot, base: EstimateInputs) -> EstimateInputs | None:
+    """기본 시나리오 매출에 최근 5년 평균 GP 마진·비용률을 적용한다 (호황 마진 연장 방지)."""
+    years = [p for p in snapshot.annual[-NORMALIZE_YEARS:] if p.revenue > 0]
+    if len(years) < NORMALIZE_MIN_YEARS:
+        return None
+    margin = fmean(p.gross_profit / p.revenue for p in years)
+    opex_ratio = fmean((p.sga + p.rnd) / p.revenue for p in years)
+    return base.model_copy(update={"gross_margin": margin, "opex": base.revenue * opex_ratio})
 
 
 def consensus_gap(engine_eps: float, consensus: float | None) -> float | None:
@@ -135,6 +148,7 @@ def estimate_earnings(
     consensus = estimates.next_fy_eps if estimates else None
     gap = consensus_gap(scenarios["base"].forward_eps, consensus)
     period, kind = base_period(snapshot)
+    normal = normalized_inputs(snapshot, inputs["base"])
     return EarningsEstimate(
         scenarios=scenarios,
         base_growth=base_growth(snapshot),
@@ -144,4 +158,6 @@ def estimate_earnings(
         base_period_end=period.period_end,
         consensus_gap_pct=gap,
         warnings=_gap_warnings(gap, config),
+        share_basis="dart" if snapshot.share_count else "financials",
+        normalized=project(normal) if normal is not None else None,
     )

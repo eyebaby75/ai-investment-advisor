@@ -110,8 +110,19 @@ def _score_decision(score: float, is_holder: bool) -> Decision:
     return "hold" if is_holder else "wait"
 
 
+def merge_derived(
+    manual: Mapping[str, object], derived: Mapping[str, bool | None]
+) -> tuple[dict[str, object], tuple[str, ...]]:
+    """엔진이 판정한 값(None 제외)이 수동 입력보다 우선한다."""
+    known = {k: v for k, v in derived.items() if v is not None and k in ConflictInputs.model_fields}
+    return {**manual, **known}, tuple(sorted(known))
+
+
 def decide(
-    scores: Mapping[str, int], inputs: ConflictInputs, allowed_amount: Decimal
+    scores: Mapping[str, int],
+    inputs: ConflictInputs,
+    allowed_amount: Decimal,
+    derived_inputs: tuple[str, ...] = (),
 ) -> ConflictAssessment:
     total, fundamental, chart = weighted_score(scores)
     rule, ruled, reason = apply_conflict_rules(inputs)
@@ -128,4 +139,5 @@ def decide(
         rule_reason=reason,
         decision=decision,
         position_capped=capped,
+        derived_inputs=derived_inputs,
     )

@@ -184,16 +184,17 @@ class TestKoreanShareClasses:
         balance.loc["Preferred Shares Number"] = [preferred, preferred]
         return income, balance, CASHFLOW
 
-    def test_preferred_shares_mixed_in_are_removed(self) -> None:
-        # Arrange: 2024는 우선주 823 포함(6630), 2023은 보통주만(5970)
+    def test_missing_preferred_shares_are_added(self) -> None:
+        # Arrange: 2024는 우선주 823 포함(6630), 2023은 보통주만(5970).
+        # 한국 EPS는 보통주+우선주 기준이므로 빠진 기간에 우선주를 더해 맞춘다.
         income, balance, cashflow = self._frames([6630.0, 5970.0], 823.0)
 
         # Act
         periods, gaps = frames_to_periods(income, balance, cashflow, "annual")
 
         # Assert
-        assert [p.shares_diluted for p in periods] == [5970.0, 5807.0]
-        assert gaps == ("2024-12-31(annual): 주식수에 우선주 포함 - 보통주 기준으로 보정",)
+        assert [p.shares_diluted for p in periods] == [6793.0, 6630.0]
+        assert gaps == ("2023-12-31(annual): 주식수에 우선주 누락 - 보통주+우선주 기준으로 보정",)
 
     def test_consistent_series_is_untouched(self) -> None:
         income, balance, cashflow = self._frames([5940.0, 5970.0], 823.0)

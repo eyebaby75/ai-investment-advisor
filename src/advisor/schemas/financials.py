@@ -54,6 +54,21 @@ def _check_sorted(periods: tuple[PeriodFinancials, ...]) -> None:
         raise ValueError("periods must be sorted oldest first")
 
 
+class ShareCount(FrozenModel):
+    """OpenDART 주식총수 현황: 보통주·우선주 유통주식수 (한국 종목)."""
+
+    year: int
+    report_code: str  # 11011 사업, 11012 반기, 11013 1분기, 11014 3분기
+    common_issued: Annotated[float, Field(ge=0)]
+    common_treasury: Annotated[float, Field(ge=0)]
+    common_outstanding: Annotated[float, Field(gt=0)]
+    preferred_outstanding: Annotated[float, Field(ge=0)] = 0.0
+
+    @property
+    def total_outstanding(self) -> float:
+        return self.common_outstanding + self.preferred_outstanding
+
+
 class FinancialSnapshot(FrozenModel):
     snapshot_id: Annotated[str, Field(pattern=r"^[a-f0-9]{16,64}$")]
     ticker: Ticker
@@ -69,6 +84,7 @@ class FinancialSnapshot(FrozenModel):
     filings: tuple[FilingEvent, ...] = ()
     offerings: tuple[OfferingEvent, ...] = ()
     usd_krw: Annotated[float, Field(gt=0)] | None = None
+    share_count: ShareCount | None = None
     data_gaps: tuple[str, ...] = ()
 
     @model_validator(mode="after")

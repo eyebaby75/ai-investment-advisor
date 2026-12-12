@@ -161,6 +161,14 @@ def _position(
     return "above_band" if price > high else "in_band"
 
 
+def _normalized_value(
+    kind: CompanyType, estimate: EarningsEstimate, multiple: float
+) -> float | None:
+    if kind != "profitable_growth" or estimate.normalized is None:
+        return None
+    return per_value(estimate.normalized.forward_eps, multiple)
+
+
 UPSIDE_WARNING_PCT = 100.0  # 적정가 중간값이 현재가의 2배를 넘으면 경고
 
 
@@ -200,4 +208,5 @@ def value_company(
         price_position=_position(price, low, high),
         supplementary=_supplementary(kind, estimate, last, multiple, price),
         warnings=_valuation_warnings(upside),
+        normalized_fair_value=_normalized_value(kind, estimate, multiple),
     )

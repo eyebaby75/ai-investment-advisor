@@ -61,6 +61,8 @@ class EarningsEstimate(FrozenModel):
     base_period_end: date | None = None
     consensus_gap_pct: MaybeFloat = None  # 기본 시나리오 EPS ÷ 컨센서스 − 1
     warnings: tuple[str, ...] = ()
+    share_basis: Literal["financials", "dart"] = "financials"  # 주식수 출처
+    normalized: ScenarioEstimate | None = None  # 기본 매출 × 최근 5년 평균 마진 (경기순환 점검)
 
 
 class DilutionMetrics(FrozenModel):
@@ -109,6 +111,7 @@ class ValuationResult(FrozenModel):
     price_position: Literal["below_band", "in_band", "above_band"]
     supplementary: dict[str, MaybeFloat]
     warnings: tuple[str, ...] = ()
+    normalized_fair_value: MaybeFloat = None  # PER 기업만: 정규화 EPS × 적용 멀티플
 
 
 class DcfResult(FrozenModel):
@@ -181,3 +184,4 @@ class ConflictAssessment(FrozenModel):
     rule_reason: str
     decision: Decision
     position_capped: bool
+    derived_inputs: tuple[str, ...] = ()  # signals 파일에서 엔진이 정한 충돌 입력

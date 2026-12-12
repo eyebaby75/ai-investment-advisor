@@ -27,10 +27,11 @@ from advisor.engine import (
     peakout,
     position_sizing,
     sensitivity,
+    signals,
     technicals,
     valuation,
 )
-from advisor.errors import InvalidInputError, sanitize_error
+from advisor.errors import DataUnavailableError, InvalidInputError, sanitize_error
 from advisor.io.cache import load_snapshot, save_snapshot
 from advisor.io.dart_source import DartClient
 from advisor.io.edgar_source import EdgarClient
@@ -42,7 +43,8 @@ from advisor.io.yfinance_source import (
 )
 from advisor.schemas.account import AccountProfile
 from advisor.schemas.common import Ticker, market_of
-from advisor.schemas.financials import FinancialSnapshot
+from advisor.schemas.financials import FinancialSnapshot, ShareCount
+from advisor.schemas.metrics import ValuationResult
 from advisor.schemas.reports import AnalystReport, CommitteeReport, FinalDecision
 
 EXIT_OK, EXIT_INVALID_REPORT, EXIT_ERROR = 0, 1, 2
@@ -76,6 +78,8 @@ SAVABLE = frozenset(
         "technicals",
         "metrics",
         "classify",
+        "signals",
+        "tally",
         "valuation",
         "dcf",
         "sensitivity",
@@ -275,9 +279,30 @@ def _cmd_position(args: argparse.Namespace) -> tuple[int, Any]:
 
 def _cmd_decide(args: argparse.Namespace) -> tuple[int, Any]:
     payload = _read_json(args.input)
-    conflict = decision_rules.ConflictInputs.model_validate(payload.get("conflict", {}))
+    manual = payload.get("conflict", {})
+    derived: tuple[str, ...] = ()
+    if args.signals:
+        found = signals.DerivedSignals.model_validate(_read_json(args.signals))
+        manual, derived = decision_rules.merge_derived(manual, found.values)
+    conflict = decision_rules.ConflictInputs.model_validate(manual)
     allowed = Decimal(str(payload.get("allowed_amount", "0")))
-    return EXIT_OK, decision_rules.decide(payload.get("scores", {}), conflict, allowed)
+    return EXIT_OK, decision_rules.decide(payload.get("scores", {}), conflict, allowed, derived)
+
+
+def _cmd_signals(args: argparse.Namespace) -> tuple[int, Any]:
+    snapshot, config = _snapshot(args), EngineConfig()
+    bundle = _metrics_bundle(snapshot, config)
+    val = None
+    if args.valuation:
+        val = ValuationResult.model_validate(_read_json(args.valuation))
+    inputs = signals.SignalInputs(
+        fund=bundle["fundamentals"],
+        cash=bundle["cashflow"],
+        peak=bundle["peakout"],
+        tech=bundle["technicals"],
+        val=val,
+    )
+    return EXIT_OK, signals.derive_signals(inputs)
 
 
 def _refs(report: BaseModel) -> list[str]:
@@ -285,7 +310,14 @@ def _refs(report: BaseModel) -> list[str]:
         return [r for f in report.findings for r in f.evidence_refs]
     if isinstance(report, FinalDecision):
         return list(report.all_evidence_refs())
+    if isinstance(report, CommitteeReport):
+        return [r for v in report.votes for r in v.evidence_refs]
     return []
+
+
+def _cmd_tally(args: argparse.Namespace) -> tuple[int, Any]:
+    report = CommitteeReport.model_validate(_read_json(args.file))
+    return EXIT_OK, {**report.tally(), "majority": report.majority()}
 
 
 def _evidence_bundle(paths: list[str]) -> dict[str, Any]:
@@ -313,30 +345,41 @@ def _cmd_validate(args: argparse.Namespace) -> tuple[int, Any]:
     return (EXIT_OK if result["valid"] else EXIT_INVALID_REPORT), result
 
 
-def _filings(ticker: str, settings: Settings) -> tuple[Any, ...]:
+def korean_filings(ticker: str, settings: Settings) -> tuple[tuple[Any, ...], ShareCount | None]:
+    """DART 공시 목록과 주식총수 현황. 주식총수는 없어도 수집을 멈추지 않는다."""
+    today = utc_now().date()
+    client = DartClient(settings.require_dart_key())
+    filings = client.recent_filings(ticker, start=today - timedelta(days=730), end=today)
+    try:
+        return filings, client.share_count(ticker, today)
+    except DataUnavailableError:
+        return filings, None
+
+
+def _filings(ticker: str, settings: Settings) -> tuple[tuple[Any, ...], ShareCount | None]:
     if market_of(ticker) == "KR":
-        today = utc_now().date()
-        return DartClient(settings.require_dart_key()).recent_filings(
-            ticker, start=today - timedelta(days=730), end=today
-        )
-    return EdgarClient(settings.require_edgar_user_agent()).recent_filings(ticker)
+        return korean_filings(ticker, settings)
+    return EdgarClient(settings.require_edgar_user_agent()).recent_filings(ticker), None
 
 
 def _cmd_fetch(args: argparse.Namespace) -> tuple[int, Any]:
     settings = _settings()
     ticker = TypeAdapter(Ticker).validate_python(args.ticker)
-    filings = () if args.no_filings else _filings(ticker, settings)
+    filings, shares = ((), None) if args.no_filings else _filings(ticker, settings)
     usd_krw = None
     if not args.no_fx:
         usd_krw = fetch_usd_krw()
     overrides = _read_json(args.overrides) if args.overrides else None
-    snapshot = build_snapshot(ticker, make_provider(ticker), utc_now(), filings, usd_krw, overrides)
+    snapshot = build_snapshot(
+        ticker, make_provider(ticker), utc_now(), filings, usd_krw, overrides, shares
+    )
     path = save_snapshot(snapshot, Path(settings.cache_dir))
     return EXIT_OK, {
         "snapshot_id": snapshot.snapshot_id,
         "ticker": ticker,
         "market": market_of(ticker),
         "saved_as": path.name,
+        "share_count_source": "DART" if shares is not None else None,
         "data_gaps": list(snapshot.data_gaps),
     }
 
@@ -394,8 +437,13 @@ def _decision_commands(sub: Any, handlers: dict[str, Handler]) -> None:
     pos.add_argument("--category", required=True, choices=sorted(position_sizing.CATEGORY_CAPS))
     pos.add_argument("--weight-override", type=float)
     handlers["position-size"] = _cmd_position
-    sub.add_parser("decide").add_argument("--input", required=True)
+    dec = sub.add_parser("decide")
+    dec.add_argument("--input", required=True)
+    dec.add_argument("--signals", help="signals 명령 결과: 엔진 판정이 수동 충돌 입력보다 우선")
     handlers["decide"] = _cmd_decide
+    sig = _add_snapshot(sub.add_parser("signals", help="충돌 규칙 입력을 엔진 지표로 판정"))
+    sig.add_argument("--valuation", help="valuation 결과 JSON (없으면 가격 판정은 null)")
+    handlers["signals"] = _cmd_signals
     vr = sub.add_parser("validate-report")
     vr.add_argument("--kind", required=True, choices=sorted(REPORT_KINDS))
     vr.add_argument("--file", required=True)
@@ -403,6 +451,8 @@ def _decision_commands(sub: Any, handlers: dict[str, Handler]) -> None:
         "--metrics", action="append", help="근거로 쓸 엔진 출력 JSON (여러 번 지정 가능)"
     )
     handlers["validate-report"] = _cmd_validate
+    sub.add_parser("tally", help="투자위원회 투표 집계").add_argument("--file", required=True)
+    handlers["tally"] = _cmd_tally
 
 
 def build_parser() -> tuple[argparse.ArgumentParser, dict[str, Handler]]:

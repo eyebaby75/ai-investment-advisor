@@ -12,7 +12,7 @@ import yfinance as yf
 
 from advisor.errors import DataUnavailableError
 from advisor.schemas.filings import FilingEvent
-from advisor.schemas.financials import FinancialSnapshot, PeriodFinancials
+from advisor.schemas.financials import FinancialSnapshot, PeriodFinancials, ShareCount
 from advisor.schemas.market import EstimateSet, PriceBar, PriceHistory
 
 StatementKind = Literal["income", "balance", "cashflow"]
@@ -50,7 +50,7 @@ NULLABLE = ("inventory", "ppe_net", "ebitda", "sbc")
 SILENT_ZERO = ("buyback",)  # 없으면 자사주 매입이 없었던 것으로 본다
 PREFERRED = ("Preferred Shares Number",)
 SHARE_FIELDS = ("shares_basic", "shares_diluted")
-# 최저치보다 우선주 수의 절반 이상 많으면 우선주가 섞인 기간으로 본다
+# 기간별 주식수 차이가 우선주 수의 절반 이상이면 우선주가 섞였다 빠졌다 하는 것으로 본다
 MIXED_CLASS_RATIO = 0.5
 
 
@@ -123,23 +123,22 @@ def frames_to_periods(
 def normalize_share_classes(
     periods: tuple[PeriodFinancials, ...], preferred: float
 ) -> tuple[tuple[PeriodFinancials, ...], tuple[str, ...]]:
-    """한국 종목: 보통주 수에 우선주가 섞인 기간만 우선주를 빼서 보통주 기준으로 맞춘다."""
+    """한국 종목: 우선주가 빠진 기간에 우선주를 더해 보통주+우선주(한국 EPS) 기준으로 맞춘다."""
     if preferred <= 0 or len(periods) < 2:
         return periods, ()
     low = min(p.shares_diluted for p in periods)
+    high = max(p.shares_diluted for p in periods)
+    if high - low < preferred * MIXED_CLASS_RATIO:
+        return periods, ()  # 한 종류로 일관됨
     result, gaps = [], []
     for period in periods:
-        if period.shares_diluted - low < preferred * MIXED_CLASS_RATIO:
+        if period.shares_diluted - low >= preferred * MIXED_CLASS_RATIO:
             result.append(period)
             continue
-        update = {
-            f: getattr(period, f) - preferred
-            for f in SHARE_FIELDS
-            if getattr(period, f) - preferred > 0
-        }
+        update = {f: getattr(period, f) + preferred for f in SHARE_FIELDS}
         result.append(period.model_copy(update=update))
         label = f"{period.period_end.isoformat()}({period.period_type})"
-        gaps.append(f"{label}: 주식수에 우선주 포함 - 보통주 기준으로 보정")
+        gaps.append(f"{label}: 주식수에 우선주 누락 - 보통주+우선주 기준으로 보정")
     return tuple(result), tuple(gaps)
 
 
@@ -206,6 +205,7 @@ def build_snapshot(
     filings: tuple[FilingEvent, ...] = (),
     usd_krw: float | None = None,
     overrides: dict[str, Any] | None = None,
+    share_count: ShareCount | None = None,
 ) -> FinancialSnapshot:
     symbol = ticker.strip().upper()
     annual, annual_gaps = frames_to_periods(*_statements(provider, False), "annual")
@@ -232,6 +232,7 @@ def build_snapshot(
         estimates=estimates,
         filings=filings,
         usd_krw=usd_krw,
+        share_count=share_count,
         data_gaps=annual_gaps + q_gaps,
     )
 

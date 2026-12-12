@@ -43,5 +43,10 @@ class EngineConfig(FrozenModel):
     breakout_volume_multiple: Annotated[float, Field(ge=1)] = 1.5
     breakout_hold_days: Annotated[int, Field(ge=1)] = 5
     trend_flat_tolerance: Fraction = 0.01  # 마진 추세 보합 판정 허용폭 (1%p)
-    default_tax_rate: Fraction = 0.21
+    default_tax_rate: Fraction = 0.21  # 미국 연방 법인세율
+    # 한국: 2026년 법인세 최고세율 25%(2025년 세법개정, 1%p 인상) + 지방소득세 10% = 27.5%
+    kr_tax_rate: Fraction = 0.275
     consensus_gap_warning: Fraction = 0.50  # 엔진 EPS가 컨센서스와 이만큼 벌어지면 경고
+
+    def tax_rate_for(self, market: str) -> float:
+        return self.kr_tax_rate if market == "KR" else self.default_tax_rate

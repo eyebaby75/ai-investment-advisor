@@ -9,7 +9,7 @@ import pytest
 
 from advisor.cli import main as cli
 from advisor.io.cache import save_snapshot
-from advisor.schemas.financials import FinancialSnapshot
+from advisor.schemas.financials import FinancialSnapshot, ShareCount
 from tests.integration.test_yfinance_source import FakeProvider
 
 
@@ -613,3 +613,215 @@ class TestClassify:
     def test_classify_force_type(self, workspace: Path, capsys: pytest.CaptureFixture[str]) -> None:
         code, out = run(["classify", "--snapshot", SID, "--force-type", "financial"], capsys)
         assert (code, out["company_type"], out["primary_multiple"]) == (0, "financial", "pbr")
+
+
+class TestSignals:
+    def test_signals_then_decide_uses_engine_flags(
+        self, workspace: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        # Arrange: 품질 좋음 + 밴드 위(비쌈) → 규칙 1이 CIO 입력과 무관하게 걸려야 한다
+        bench = write(workspace / "bench.json", {"user": 80, "basis": "forward"})
+        run(
+            [
+                "valuation",
+                "--snapshot",
+                SID,
+                "--benchmark",
+                bench,
+                "--out",
+                "run/engine/valuation.json",
+            ],
+            capsys,
+        )
+        valuation = json.loads((workspace / "run/engine/valuation.json").read_text("utf-8"))
+        valuation["price_position"] = "above_band"
+        write(workspace / "run" / "engine" / "valuation.json", valuation)
+        code, out = run(
+            [
+                "signals",
+                "--snapshot",
+                SID,
+                "--valuation",
+                "run/engine/valuation.json",
+                "--out",
+                "run/engine/signals.json",
+            ],
+            capsys,
+        )
+        assert code == 0
+        payload = write(
+            workspace / "decide.json",
+            {
+                "scores": {"outlook": 2, "price": 0, "risk": 1, "chart": 1},
+                "conflict": {"quality_good": False, "expensive": False},
+                "allowed_amount": "1000000",
+            },
+        )
+
+        # Act
+        code, out = run(
+            ["decide", "--input", payload, "--signals", "run/engine/signals.json"], capsys
+        )
+
+        # Assert
+        assert code == 0
+        assert out["applied_rule"] == "rule_1_quality_expensive"
+        assert {"quality_good", "expensive"} <= set(out["derived_inputs"])
+
+    def test_decide_without_signals_keeps_manual_inputs(
+        self, workspace: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        payload = write(
+            workspace / "decide.json",
+            {
+                "scores": {"outlook": 2, "price": 1, "risk": 1, "chart": 1},
+                "conflict": {},
+                "allowed_amount": "1000000",
+            },
+        )
+        code, out = run(["decide", "--input", payload], capsys)
+        assert (code, out["derived_inputs"]) == (0, [])
+
+
+class TestCompoundConditions:
+    def test_all_of_clauses_are_each_validated(
+        self, workspace: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        # Arrange: "밴드 안 AND 일봉 상승"처럼 여러 조건을 함께 충족해야 판단이 바뀐다
+        bench = write(workspace / "bench.json", {"peer_avg": 25, "basis": "forward"})
+        run(["metrics", "--snapshot", SID, "--out", "run/metrics.json"], capsys)
+        run(
+            [
+                "valuation",
+                "--snapshot",
+                SID,
+                "--benchmark",
+                bench,
+                "--out",
+                "run/engine/valuation.json",
+            ],
+            capsys,
+        )
+        condition = {
+            "metric": "valuation.price_position",
+            "operator": "==",
+            "threshold": "in_band",
+            "then_decision": "buy",
+            "all_of": [
+                {"metric": "technicals.daily_trend", "operator": "==", "threshold": "up"},
+                {"metric": "technicals.no_such", "operator": ">", "threshold": 1},
+            ],
+        }
+        report = write(workspace / "f.json", final_report([condition]))
+
+        # Act
+        code, out = run(
+            [
+                "validate-report",
+                "--kind",
+                "final",
+                "--file",
+                report,
+                "--metrics",
+                "run/metrics.json",
+                "--metrics",
+                "run/engine/valuation.json",
+            ],
+            capsys,
+        )
+
+        # Assert
+        assert code != 0
+        assert [p["metric"] for p in out["invalid_conditions"]] == ["technicals.no_such"]
+
+
+def committee_report(refs: list[str], votes: tuple[str, ...]) -> dict[str, object]:
+    investors = ("buffett", "soros", "dalio", "wood", "ackman", "burry")
+    return {
+        "ticker": "GROW",
+        "snapshot_id": SID,
+        "votes": [
+            {
+                "investor": investor,
+                "vote": vote,
+                "rationale": "r",
+                "key_condition": "c",
+                "evidence_refs": refs,
+            }
+            for investor, vote in zip(investors, votes, strict=True)
+        ],
+        "devils_advocate": ["반론"],
+    }
+
+
+class TestCommittee:
+    def test_committee_refs_are_validated(
+        self, workspace: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        # Arrange
+        run(["metrics", "--snapshot", SID, "--out", "run/metrics.json"], capsys)
+        votes = ("hold",) * 6
+        report = write(workspace / "c.json", committee_report(["cashflow.fcf", "nope.x"], votes))
+
+        # Act
+        code, out = run(
+            [
+                "validate-report",
+                "--kind",
+                "committee",
+                "--file",
+                report,
+                "--metrics",
+                "run/metrics.json",
+            ],
+            capsys,
+        )
+
+        # Assert
+        assert code != 0
+        assert out["missing_refs"] == ["nope.x"] * 6
+
+    def test_tally_counts_votes(self, workspace: Path, capsys: pytest.CaptureFixture[str]) -> None:
+        # Arrange
+        votes = ("buy", "hold", "hold", "avoid", "hold", "avoid")
+        report = write(workspace / "c.json", committee_report(["cashflow.fcf"], votes))
+
+        # Act
+        code, out = run(["tally", "--file", report], capsys)
+
+        # Assert
+        assert code == 0
+        assert out == {"buy": 1, "hold": 3, "avoid": 2, "majority": "hold"}
+
+    def test_tally_tie_has_no_majority(
+        self, workspace: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        votes = ("buy", "buy", "buy", "avoid", "avoid", "avoid")
+        report = write(workspace / "c.json", committee_report(["cashflow.fcf"], votes))
+        code, out = run(["tally", "--file", report], capsys)
+        assert (code, out["majority"]) == (0, None)
+
+
+class TestKoreanFetch:
+    def test_fetch_attaches_dart_share_count(
+        self, workspace: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # Arrange
+        count = ShareCount(
+            year=2026,
+            report_code="11014",
+            common_issued=10.0,
+            common_treasury=0.0,
+            common_outstanding=10.0,
+        )
+        monkeypatch.setattr(cli, "make_provider", lambda ticker: FakeProvider())
+        monkeypatch.setattr(cli, "utc_now", lambda: datetime(2026, 12, 12, tzinfo=UTC))
+        monkeypatch.setattr(cli, "korean_filings", lambda ticker, settings: ((), count))
+
+        # Act
+        code, out = run(["fetch", "--ticker", "005930.KS", "--no-fx"], capsys)
+
+        # Assert
+        assert code == 0
+        saved = json.loads((workspace / "cache" / f"{out['snapshot_id']}.json").read_text("utf-8"))
+        assert saved["share_count"]["common_outstanding"] == 10.0

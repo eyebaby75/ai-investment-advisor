@@ -14,7 +14,7 @@ from advisor.engine.estimates import (
     project_net_income,
     project_operating_income,
 )
-from advisor.schemas.financials import FinancialSnapshot
+from advisor.schemas.financials import FinancialSnapshot, ShareCount
 from advisor.schemas.market import EstimateSet
 from tests.conftest import make_quarter
 
@@ -154,3 +154,80 @@ class TestConsensusGap:
     def test_no_consensus_no_gap(self, growth_company: FinancialSnapshot) -> None:
         estimate = estimate_earnings(growth_company, EngineConfig())
         assert (estimate.consensus_gap_pct, estimate.warnings) == (None, ())
+
+
+class TestMarketTaxRate:
+    def test_korean_ticker_uses_korean_rate(self, growth_company: FinancialSnapshot) -> None:
+        # Arrange: 2026년 한국 법인세 최고세율 25% + 지방소득세 10% = 27.5%
+        korean = growth_company.model_copy(update={"ticker": "005930.KS"})
+
+        # Act
+        inputs = build_default_inputs(korean, EngineConfig())
+
+        # Assert
+        assert inputs["base"].tax_rate == pytest.approx(0.275)
+
+    def test_us_ticker_uses_us_rate(self, growth_company: FinancialSnapshot) -> None:
+        assert build_default_inputs(growth_company, EngineConfig())["base"].tax_rate == 0.21
+
+
+class TestNormalizedScenario:
+    """경기순환 업종: 최근 마진 대신 과거 평균 마진으로 본 EPS를 함께 낸다."""
+
+    def test_normalized_uses_average_margin(self, growth_company: FinancialSnapshot) -> None:
+        # Arrange: 연간 GP 마진 0.58, 0.59, 0.60, 0.61 → 평균 약 0.595
+        annual = growth_company.annual
+        expected_margin = sum(p.gross_profit / p.revenue for p in annual) / len(annual)
+
+        # Act
+        estimate = estimate_earnings(growth_company, EngineConfig())
+
+        # Assert
+        assert estimate.normalized is not None
+        assert estimate.normalized.gross_margin == pytest.approx(expected_margin)
+        assert estimate.normalized.revenue == pytest.approx(estimate.scenarios["base"].revenue)
+
+    def test_peak_margin_gives_lower_normalized_eps(
+        self, growth_company: FinancialSnapshot
+    ) -> None:
+        # Arrange: 마지막 해만 마진이 급등(호황)
+        last = growth_company.annual[-1].model_copy(update={"gross_profit": 1728 * 0.85})
+        boom = growth_company.model_copy(update={"annual": (*growth_company.annual[:-1], last)})
+
+        # Act
+        estimate = estimate_earnings(boom, EngineConfig())
+
+        # Assert
+        assert estimate.normalized is not None
+        assert estimate.normalized.forward_eps < estimate.scenarios["base"].forward_eps
+
+    def test_needs_three_years(self, growth_company: FinancialSnapshot) -> None:
+        short = growth_company.model_copy(update={"annual": growth_company.annual[-2:]})
+        assert estimate_earnings(short, EngineConfig()).normalized is None
+
+
+class TestDartShareBasis:
+    def test_dart_share_count_overrides_financial_shares(
+        self, growth_company: FinancialSnapshot
+    ) -> None:
+        # Arrange: DART 보통주 90 + 우선주 10 = 100주
+        count = ShareCount(
+            year=2025,
+            report_code="11014",
+            common_issued=95.0,
+            common_treasury=5.0,
+            common_outstanding=90.0,
+            preferred_outstanding=10.0,
+        )
+        snapshot = growth_company.model_copy(update={"share_count": count})
+
+        # Act
+        estimate = estimate_earnings(snapshot, EngineConfig())
+
+        # Assert
+        assert estimate.scenarios["base"].diluted_shares == pytest.approx(100.0)
+        assert estimate.share_basis == "dart"
+
+    def test_without_dart_uses_financials(self, growth_company: FinancialSnapshot) -> None:
+        estimate = estimate_earnings(growth_company, EngineConfig())
+        assert estimate.share_basis == "financials"
